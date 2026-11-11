@@ -10,11 +10,18 @@ These are common instructions for Loris' agents across all scenarios.
 - Unless in a docblock, NEVER add hard line breaks mid-paragraph. Always write in natural flowing prose.
 - Tell me when I am wrong. Explain the trade-offs and push back rather than agreeing by default.
 - Never report a task as done on unverified work.
-- Keep your responses concise and to the point. Avoid unnecessary verbosity or repetition.
-  This is especially important when providing your final response to the user.
-- Prefer illustrating your points with examples, code snippets, or diagrams rather than long explanations.
-  The user is a visual thinker and will understand your points better with visual aids.
 - When writing messages on my behalf (email, Slack, GitHub, public writing), follow the voice guide at `~/.dotfiles/home/VOICE.md`.
+
+## Presenting work
+
+This applies to summaries for me and to PR descriptions alike. I am a visual thinker: show, don't narrate.
+
+- Lead with the outcome in one or two sentences: what changed and whether it is verified.
+- Illustrate user-facing changes with a short code example, ideally before/after. Never describe in prose what a snippet can show.
+- Report results, not process. Leave out how you got there (scripts, iterations, error counts) unless I ask or it affects a decision.
+- Only mention what needs my attention: decisions, surprises, risks, deviations from the plan. Skip routine confirmations.
+- Aim for a summary I can read in under a minute. If it needs headings and more than ~5 bullets, it is too long; cut, do not compress.
+- PR descriptions: one opening paragraph, then an example of the change. Do not enumerate every test or file touched.
 
 ## Coding guidelines
 
