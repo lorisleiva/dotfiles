@@ -3,14 +3,14 @@
 #
 # Run from a host clone under ~/Code. The same repo must exist inside the VM
 # at the same path (~/Code/@org/repo), which is how the VM side is found
-# without any configured remote. Defaults: the current branch, VM "anza".
+# without any configured remote. Defaults: the branch currently checked out
+# in that repo inside the VM (i.e. the one the agent is working on), VM "anza".
 #
 # Steps: fetch the branch from the VM (git objects only, fsck-checked), show
 # what changed and flag files that run code on their own, ask to continue,
 # then re-sign the new commits with your key and push them.
 set -euo pipefail
 
-branch="${1:-$(git symbolic-ref --short HEAD)}"
 vm="${2:-anza}"
 
 top="$(git rev-parse --show-toplevel)"
@@ -18,6 +18,14 @@ case "$top" in
   "$HOME/Code/"*) rel="${top#"$HOME/"}" ;;
   *) echo "git ship: $top is not under ~/Code" >&2; exit 1 ;;
 esac
+
+if [ -n "${1:-}" ]; then
+  branch="$1"
+elif ! branch="$(ssh "coop-$vm" git -C "$rel" symbolic-ref --quiet --short HEAD)"; then
+  echo "git ship: no branch checked out in $vm:~/$rel; name one: git ship <branch>" >&2
+  exit 1
+fi
+echo "git ship: $branch from $vm:~/$rel"
 
 if [ -n "$(git status --porcelain)" ]; then
   echo "git ship: the working tree has uncommitted changes" >&2

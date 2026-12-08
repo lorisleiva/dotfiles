@@ -8,29 +8,37 @@
 # layout as the host, so `git ship` can find them without any remotes.
 #
 # Usage:
-#   agent-vm create <name>    create and provision the VM (once, or after destroy)
+#   agent-vm create <name>    create, provision and harden the VM
 #   agent-vm start <name>     start it again after a stop or a reboot
+#   agent-vm check <name>     verify the hardening and the Paseo daemon
 #   agent-vm destroy <name>   delete it and everything in it
+#
+# Hardening: the agent user loses sudo and the docker group, and the VM cannot
+# reach the Tailscale range (100.64.0.0/10) except the hosts listed, one per
+# line, in ~/.config/agent-vm/<name>.allow (kept out of this repo). Hosts are
+# resolved on the host at creation; recreate the VM if their addresses change.
+# System packages can only be installed at creation: add them to PACKAGES.
 set -euo pipefail
 
 PASEO_PORT=6767
 DISK_GIB=200
 PROFILES=node,rust
+PACKAGES="build-essential pkg-config cmake clang llvm libclang-dev libssl-dev \
+libudev-dev zlib1g-dev protobuf-compiler libprotobuf-dev jq ripgrep nftables"
 
-usage() { sed -n '9,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '10,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 
 [ $# -eq 2 ] || usage
 cmd="$1"
 name="$2"
 dir="$HOME/.agent-vm/$name"   # coop names the instance after this directory
+allow_file="$HOME/.config/agent-vm/$name.allow"
+host="coop-$name"             # SSH alias written by `coop ssh-config`
 
-# Runs on every boot, inside the VM: start the Paseo daemon if it isn't running.
-# Claude's account connectors (claude.ai MCP servers) stay out of reach.
-post_start="export ENABLE_CLAUDEAI_MCP_SERVERS=false PATH=\$HOME/.local/bin:\$PATH; \
-paseo daemon status >/dev/null 2>&1 || paseo daemon start"
+allowed_hosts() { [ -f "$allow_file" ] && grep -Ev '^[[:space:]]*(#|$)' "$allow_file" || true; }
 
 start() {
-  coop start "$name" --forward-port "$PASEO_PORT" --post-start "$post_start"
+  coop start "$name" --forward-port "$PASEO_PORT"
   coop ssh-config
 }
 
@@ -39,32 +47,89 @@ create() {
     echo "agent-vm: $name already exists ($dir). Destroy it first." >&2
     exit 1
   fi
+
+  # Resolve allowed tailnet hosts here, where Tailscale's DNS is available.
+  local allow_ips="" h ip
+  for h in $(allowed_hosts); do
+    ip="$(dscacheutil -q host -a name "$h" | awk '/^ip_address:/ { print $2; exit }')"
+    [ -n "$ip" ] || { echo "agent-vm: cannot resolve $h" >&2; exit 1; }
+    allow_ips="${allow_ips:+$allow_ips, }$ip"
+  done
+
   mkdir -p "$dir"
+  (cd "$dir" && coop up . --disk "$DISK_GIB" --profile "$PROFILES" --forward-port "$PASEO_PORT")
+  coop ssh-config
 
-  # Git identity for agent commits: the same as the host, so re-signed commits
-  # are authored by you. The VM has no signing key, so its commits stay unsigned.
-  local git_name git_email
-  git_name="$(git config --global user.name)"
-  git_email="$(git config --global user.email)"
+  # Provision as the agent user while it still has sudo, then remove it.
+  {
+    printf 'GIT_NAME=%q GIT_EMAIL=%q ALLOW_IPS=%q PACKAGES=%q\n' \
+      "$(git config --global user.name)" "$(git config --global user.email)" "$allow_ips" "$PACKAGES"
+    cat <<'EOF'
+set -euo pipefail
 
-  (cd "$dir" && coop up . --disk "$DISK_GIB" --profile "$PROFILES")
+# System packages (the last chance: sudo is removed below).
+sudo apt-get update -qq
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $PACKAGES
 
-  coop shell "$name" -- bash -lc "
-    set -euo pipefail
-    git config --global user.name '$git_name'
-    git config --global user.email '$git_email'
-    git config --global commit.gpgsign false
-    npm config set prefix ~/.local
-    npm install -g @getpaseo/cli
-    mkdir -p ~/Code ~/.paseo
-    # Relay off: the daemon is only reached from the host, through the forwarded port.
-    [ -f ~/.paseo/config.json ] || echo '{\"version\":1,\"daemon\":{\"relay\":{\"enabled\":false}}}' > ~/.paseo/config.json
-    grep -q ENABLE_CLAUDEAI_MCP_SERVERS ~/.bashrc || echo 'export ENABLE_CLAUDEAI_MCP_SERVERS=false' >> ~/.bashrc
-  "
+# Git: commits authored as you, never signed (the VM has no key).
+git config --global user.name "$GIT_NAME"
+git config --global user.email "$GIT_EMAIL"
+git config --global commit.gpgsign false
 
-  # Restart so the forwarded port and the Paseo post-start hook apply.
+# Paseo daemon, relay off (only reached through the forwarded port), started
+# at boot by a user service. Claude's account connectors stay out of reach.
+npm config set prefix ~/.local
+npm install -g -s @getpaseo/cli
+mkdir -p ~/Code ~/.paseo ~/.config/systemd/user
+[ -f ~/.paseo/config.json ] || echo '{"version":1,"daemon":{"relay":{"enabled":false}}}' > ~/.paseo/config.json
+grep -q ENABLE_CLAUDEAI_MCP_SERVERS ~/.bashrc || echo 'export ENABLE_CLAUDEAI_MCP_SERVERS=false' >> ~/.bashrc
+cat > ~/.config/systemd/user/paseo.service <<'UNIT'
+[Unit]
+Description=Paseo daemon
+
+[Service]
+Environment=ENABLE_CLAUDEAI_MCP_SERVERS=false
+ExecStart=/bin/bash -lc 'exec paseo daemon run'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+loginctl enable-linger
+systemctl --user daemon-reload
+systemctl --user enable --now paseo
+
+# Firewall: no Tailscale range, except the allowed hosts.
+{
+  echo '#!/usr/sbin/nft -f'
+  echo 'table inet agentvm {}'
+  echo 'delete table inet agentvm'
+  echo 'table inet agentvm {'
+  echo '  chain out {'
+  echo '    type filter hook output priority 0; policy accept;'
+  [ -z "$ALLOW_IPS" ] || echo "    ip daddr { $ALLOW_IPS } accept"
+  echo '    ip daddr 100.64.0.0/10 reject'
+  echo '    ip6 daddr fd7a:115c:a1e0::/48 reject'
+  echo '  }'
+  echo '}'
+} | sudo tee /etc/nftables.conf >/dev/null
+sudo systemctl enable --now nftables
+sudo nft -f /etc/nftables.conf
+
+# Remove every route to root for the agent user. Lima's own admin user keeps
+# its sudo (it manages the VM; its SSH key never enters the VM).
+sudo systemctl disable --now docker.service docker.socket 2>/dev/null || true
+sudo gpasswd -d ubuntu docker 2>/dev/null || true
+sudo gpasswd -d ubuntu sudo 2>/dev/null || true
+sudo rm -f /etc/sudoers.d/ubuntu
+EOF
+  } | ssh "$host" bash -ls
+
+  # Reboot once: proves the daemon and the firewall come back without sudo.
   coop stop "$name"
   start
+  check
 
   echo
   echo "agent-vm: $name is ready."
@@ -72,9 +137,25 @@ create() {
   echo "  Repos:     clone inside the VM under ~/Code/@org/repo, as on the host"
 }
 
+check() {
+  ssh "$host" bash -ls <<'EOF'
+row() { printf '  %-24s %s\n' "$1" "$2"; }
+if sudo -n true 2>/dev/null; then row "agent sudo" "PRESENT (bad)"; else row "agent sudo" "removed"; fi
+if id -nG | grep -qw docker; then row "docker group" "PRESENT (bad)"; else row "docker group" "removed"; fi
+row "paseo daemon" "$(systemctl --user is-active paseo)"
+if curl -s -m 5 -o /dev/null http://100.100.100.100; then row "tailnet" "REACHABLE (bad)"; else row "tailnet" "blocked"; fi
+EOF
+  local h code
+  for h in $(allowed_hosts); do
+    code="$(ssh "$host" curl -s -m 5 -o /dev/null -w '%{http_code}' "https://$h" || true)"
+    printf '  %-24s %s\n' "$h" "${code:-unreachable}"
+  done
+}
+
 case "$cmd" in
   create)  create ;;
   start)   start ;;
+  check)   check ;;
   destroy) coop destroy "$name" && rm -rf "$dir" ;;
   *)       usage ;;
 esac
