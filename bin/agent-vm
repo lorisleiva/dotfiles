@@ -38,7 +38,7 @@ host="coop-$name"             # SSH alias written by `coop ssh-config`
 allowed_hosts() { [ -f "$allow_file" ] && grep -Ev '^[[:space:]]*(#|$)' "$allow_file" || true; }
 
 start() {
-  coop start "$name" --forward-port "$PASEO_PORT"
+  coop start "$name"   # Lima forwards the VM's localhost ports (Paseo) itself
   coop ssh-config
 }
 
@@ -57,7 +57,7 @@ create() {
   done
 
   mkdir -p "$dir"
-  (cd "$dir" && coop up . --disk "$DISK_GIB" --profile "$PROFILES" --forward-port "$PASEO_PORT")
+  (cd "$dir" && coop up . --disk "$DISK_GIB" --profile "$PROFILES")
   coop ssh-config
 
   # Provision as the agent user while it still has sudo, then remove it.
