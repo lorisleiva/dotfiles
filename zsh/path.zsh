@@ -22,5 +22,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # Solana
 export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 
+# Dotfiles scripts (agent-vm, git-ship, ...)
+export PATH="${DOTFILES:-$HOME/.dotfiles}/bin:$PATH"
+
 # Local bin directories
 export PATH="./bin:./vendor/bin:./node_modules/.bin:$PATH"

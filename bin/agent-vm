@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Manage a sandboxed VM for coding agents, built on coop (Lima on macOS).
+#
+# The VM holds no git or GitHub credentials: agents commit there, unsigned,
+# and `git ship` on the host fetches, re-signs and pushes their work. Model
+# credentials stay on the host through coop's proxy (`coop proxy setup`).
+# Repos are cloned inside the VM on demand, under the same ~/Code/@org/repo
+# layout as the host, so `git ship` can find them without any remotes.
+#
+# Usage:
+#   agent-vm create <name>    create and provision the VM (once, or after destroy)
+#   agent-vm start <name>     start it again after a stop or a reboot
+#   agent-vm destroy <name>   delete it and everything in it
+set -euo pipefail
+
+PASEO_PORT=6767
+DISK_GIB=200
+PROFILES=node,rust
+
+usage() { sed -n '9,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+
+[ $# -eq 2 ] || usage
+cmd="$1"
+name="$2"
+dir="$HOME/.agent-vm/$name"   # coop names the instance after this directory
+
+# Runs on every boot, inside the VM: start the Paseo daemon if it isn't running.
+# Claude's account connectors (claude.ai MCP servers) stay out of reach.
+post_start="export ENABLE_CLAUDEAI_MCP_SERVERS=false PATH=\$HOME/.local/bin:\$PATH; \
+paseo daemon status >/dev/null 2>&1 || paseo daemon start"
+
+start() {
+  coop start "$name" --forward-port "$PASEO_PORT" --post-start "$post_start"
+  coop ssh-config
+}
+
+create() {
+  if [ -d "$dir" ]; then
+    echo "agent-vm: $name already exists ($dir). Destroy it first." >&2
+    exit 1
+  fi
+  mkdir -p "$dir"
+
+  # Git identity for agent commits: the same as the host, so re-signed commits
+  # are authored by you. The VM has no signing key, so its commits stay unsigned.
+  local git_name git_email
+  git_name="$(git config --global user.name)"
+  git_email="$(git config --global user.email)"
+
+  (cd "$dir" && coop up . --disk "$DISK_GIB" --profile "$PROFILES")
+
+  coop shell "$name" -- bash -lc "
+    set -euo pipefail
+    git config --global user.name '$git_name'
+    git config --global user.email '$git_email'
+    git config --global commit.gpgsign false
+    npm config set prefix ~/.local
+    npm install -g @getpaseo/cli
+    mkdir -p ~/Code ~/.paseo
+    # Relay off: the daemon is only reached from the host, through the forwarded port.
+    [ -f ~/.paseo/config.json ] || echo '{\"version\":1,\"daemon\":{\"relay\":{\"enabled\":false}}}' > ~/.paseo/config.json
+    grep -q ENABLE_CLAUDEAI_MCP_SERVERS ~/.bashrc || echo 'export ENABLE_CLAUDEAI_MCP_SERVERS=false' >> ~/.bashrc
+  "
+
+  # Restart so the forwarded port and the Paseo post-start hook apply.
+  coop stop "$name"
+  start
+
+  echo
+  echo "agent-vm: $name is ready."
+  echo "  Paseo app: add a direct host at 127.0.0.1:$PASEO_PORT"
+  echo "  Repos:     clone inside the VM under ~/Code/@org/repo, as on the host"
+}
+
+case "$cmd" in
+  create)  create ;;
+  start)   start ;;
+  destroy) coop destroy "$name" && rm -rf "$dir" ;;
+  *)       usage ;;
+esac
