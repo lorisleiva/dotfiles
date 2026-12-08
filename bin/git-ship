@@ -62,20 +62,21 @@ if [ "$(git rev-list --count "$base..$vm_ref")" -eq 0 ]; then
 fi
 
 # 3. Show the change, oldest commit first: full message, then its files. The
-#    agent wrote the messages and file names, so control characters (terminal
-#    escapes) are shown as ^XX instead of acting on the terminal.
+#    agent wrote the messages, so their control characters (terminal escapes)
+#    are shown as ^XX instead of acting on the terminal. File summaries come
+#    straight from git, which quotes control characters in file names.
 #    Files that run without being asked are listed last: review every line.
 safe() { perl -CSD -pe 's/[\x00-\x08\x0b-\x1f\x7f-\x9f]/sprintf("^%02X", ord $&)/ge'; }
 count="$(git rev-list --count "$base..$vm_ref")"
 for c in $(git rev-list --reverse "$base..$vm_ref"); do
   echo
-  echo "── $(git log -1 --format='%h %s' "$c" | safe)"
-  echo
-  git log -1 --format='%b' "$c" | safe
-  git diff-tree --no-commit-id --stat --summary -r "$c" | safe
+  printf '── %s %s\n\n' "$(git log -1 --format=%h "$c")" "$(git log -1 --format=%s "$c" | safe)"
+  git log -1 --format=%b "$c" | safe
+  git -c core.quotePath=true diff-tree --no-commit-id --stat --summary -r --color=auto "$c"
 done
 echo
-echo "── Total: $count commit(s), $(git diff --shortstat "$base" "$vm_ref" | sed 's/^ //')"
+echo "── Total: $count commit(s)"
+git -c core.quotePath=true diff --shortstat --color=auto "$base" "$vm_ref"
 risky="$(git diff --name-only "$base" "$vm_ref" | grep -E '(^|/)\.[^/]+|(^|/)build\.rs$|(^|/)Cargo\.toml$|(^|/)package\.json$|(^|/)rust-toolchain|(^|/)ci/|(^|/)Makefile$' || true)"
 if [ -n "$risky" ]; then
   echo
