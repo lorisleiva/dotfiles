@@ -19,6 +19,11 @@ case "$top" in
   *) echo "git ship: $top is not under ~/Code" >&2; exit 1 ;;
 esac
 
+if ! ssh "coop-$vm" test -d "$rel/.git"; then
+  echo "git ship: $vm has no repo at ~/$rel; clone it there first (same path as on the host)" >&2
+  exit 1
+fi
+
 if [ -n "${1:-}" ]; then
   branch="$1"
 elif ! branch="$(ssh "coop-$vm" git -C "$rel" symbolic-ref --quiet --short HEAD)"; then
@@ -56,12 +61,21 @@ if [ "$(git rev-list --count "$base..$vm_ref")" -eq 0 ]; then
   exit 0
 fi
 
-# 3. Show the change. Files that run without being asked are listed separately:
-#    review every line of those before shipping.
+# 3. Show the change, oldest commit first: full message, then its files. The
+#    agent wrote the messages and file names, so control characters (terminal
+#    escapes) are shown as ^XX instead of acting on the terminal.
+#    Files that run without being asked are listed last: review every line.
+safe() { perl -CSD -pe 's/[\x00-\x08\x0b-\x1f\x7f-\x9f]/sprintf("^%02X", ord $&)/ge'; }
+count="$(git rev-list --count "$base..$vm_ref")"
+for c in $(git rev-list --reverse "$base..$vm_ref"); do
+  echo
+  echo "── $(git log -1 --format='%h %s' "$c" | safe)"
+  echo
+  git log -1 --format='%b' "$c" | safe
+  git diff-tree --no-commit-id --stat --summary -r "$c" | safe
+done
 echo
-git log --oneline "$base..$vm_ref"
-echo
-git diff --stat --summary "$base" "$vm_ref"
+echo "── Total: $count commit(s), $(git diff --shortstat "$base" "$vm_ref" | sed 's/^ //')"
 risky="$(git diff --name-only "$base" "$vm_ref" | grep -E '(^|/)\.[^/]+|(^|/)build\.rs$|(^|/)Cargo\.toml$|(^|/)package\.json$|(^|/)rust-toolchain|(^|/)ci/|(^|/)Makefile$' || true)"
 if [ -n "$risky" ]; then
   echo
@@ -69,7 +83,7 @@ if [ -n "$risky" ]; then
   echo "$risky" | sed 's/^/  /'
 fi
 echo
-read -r -p "Sign and push $(git rev-list --count "$base..$vm_ref") commit(s) to origin/$branch? [y/N] " answer
+read -r -p "Sign and push $count commit(s) to origin/$branch? [y/N] " answer
 [ "$answer" = y ] || { echo "Aborted."; exit 1; }
 
 # 4. Re-sign the new commits (PIN + touch each), then push (PIN + touch).
