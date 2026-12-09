@@ -16,15 +16,13 @@
   "agent": {
     "plan": {
       "mode": "primary",
-      "prompt": "You are Claude Code, Anthropic's official CLI for Claude.",
       "permission": {
         "edit": "deny",
         "bash": "deny"
       }
     },
     "build": {
-      "mode": "primary",
-      "prompt": "You are Claude Code, Anthropic's official CLI for Claude."
+      "mode": "primary"
     }
   }
 }
