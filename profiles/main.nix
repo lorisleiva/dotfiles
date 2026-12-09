@@ -27,24 +27,18 @@
       "mas"
       "nginx"
       "openssl@3"
-      "php-code-sniffer"
-      "php@8.1"
-      "php@8.2"
       "pidof"
       "pipx"
       "pyenv"
       "python@3.12"
-      "rabbitmq"
       "yarn"
       # tapped formulae (full paths)
-      "shivammathur/php/php@8.0"
       "trailofbits/coop/coop"
       "withgraphite/tap/graphite"
     ];
 
     casks = [
       "anylist"
-      "arc"
       "bartender"
       "chatgpt"
       "claude"
@@ -68,7 +62,6 @@
       "moom"
       "ngrok"
       "notion"
-      "raycast"
       "signal"
       "sip-app"
       "slack"
