@@ -14,7 +14,8 @@
 #   vm list
 #   vm which [name]     print the VM a command would use (for git ship)
 #
-# [name] can be left out when there is exactly one VM.
+# [name] can be left out when there is exactly one VM. Each VM has an SSH
+# alias, vm-<name>, for ssh, scp, rsync and git.
 #
 # A profile (vm/profiles/<profile>/) is a VM's purpose: its default sizes, a
 # provisioning script run once at creation (the only time the VM's user has
@@ -33,8 +34,9 @@ set -euo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 VMS="$HOME/.vm" # one directory per VM; coop names the instance after it
+SSH_CONFIG="$HOME/.ssh/config"
 
-usage() { sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '5,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 die() { echo "vm: $*" >&2; exit 1; }
 
 names() {
@@ -72,6 +74,56 @@ guest_dir() {
     dir="$home"
   fi
   echo "$dir"
+}
+
+# The `vm-<name>` SSH alias, a block in ~/.ssh/config next to coop's own
+# `coop-<name>`. coop rewrites its block on every start, as the port Lima
+# forwards changes; this one takes coop's user and key, and reaches the
+# port through `vm _connect`, which reads it from coop's alias on each
+# connection, so it never goes stale.
+alias_write() {
+  local name="$1" settings user key
+  settings="$(ssh -T -G "coop-$name")"
+  # Without coop's block, ssh falls back to the alias itself as the host name.
+  ! grep -qx "hostname coop-$name" <<<"$settings" || die "coop has no SSH alias for $name (coop ssh-config $name)"
+  user="$(awk '$1 == "user" { print $2; exit }' <<<"$settings")"
+  key="$(awk '$1 == "identityfile" { print substr($0, 14); exit }' <<<"$settings")"
+  alias_remove "$name"
+  cat >>"$SSH_CONFIG" <<EOF
+
+# vm START vm-$name
+Host vm-$name
+    ProxyCommand "$DOTFILES/bin/vm" _connect $name
+    User $user
+    IdentityFile "$key"
+    IdentitiesOnly yes
+    IdentityAgent none
+    ForwardAgent no
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR
+# vm END vm-$name
+EOF
+}
+
+alias_remove() {
+  [ -f "$SSH_CONFIG" ] || return 0
+  local kept
+  kept="$(awk -v start="# vm START vm-$1" -v end="# vm END vm-$1" \
+    '$0 == start { skip = 1 } !skip { print } $0 == end { skip = 0 }' "$SSH_CONFIG")"
+  printf '%s\n' "$kept" >"$SSH_CONFIG" # in place: keeps the file's mode
+}
+
+# ProxyCommand of the `vm-<name>` alias: connect to the port in coop's alias.
+# (-T: with no terminal on stdin, `ssh -G` would warn about one otherwise.)
+connect() {
+  local endpoint
+  endpoint="$(ssh -T -G "coop-$1" | awk '$1 == "hostname" { h = $2 } $1 == "port" { p = $2 } END { print h, p }')"
+  case "$endpoint" in
+    "coop-$1 "*) die "coop has no SSH alias for $1 (is it running? vm start $1)" ;;
+  esac
+  # shellcheck disable=SC2086 # "host port"
+  exec nc $endpoint
 }
 
 push_dotfiles() {
@@ -116,7 +168,7 @@ create() {
     esac
   done
   [ -n "$name" ] || usage
-  local dir="$VMS/$name" pdir="$DOTFILES/vm/profiles/$profile" host="coop-$name"
+  local dir="$VMS/$name" pdir="$DOTFILES/vm/profiles/$profile" host="vm-$name"
   [ -d "$pdir" ] || die "no profile $profile (in vm/profiles/)"
   [ ! -e "$dir" ] || die "$name already exists ($dir). Destroy it first."
 
@@ -148,8 +200,9 @@ create() {
   coop setup --yes
   (cd "$dir" && coop up . --name "$name" --vcpus "$cpus" --mem "$memory" --disk "$disk")
   coop ssh-config "$name"
+  alias_write "$name"
 
-  run_in "$host" -- "$DOTFILES/vm/system.sh"
+  run_in "$host" VM_NAME="$name" -- "$DOTFILES/vm/system.sh"
   ssh "$host" 'git init --quiet --initial-branch=main ~/Code/dotfiles'
   push_dotfiles "$host"
   local origin
@@ -166,16 +219,18 @@ create() {
   echo
   echo "vm: $name is ready ($profile, $cpus CPUs, $memory MiB, $disk GiB)."
   [ -z "$paseo_listen" ] || echo "  Paseo app: add a direct host at $paseo_listen"
+  echo "  SSH:       ssh vm-$name (also for scp, rsync and git)"
   echo "  Repos:     clone them in the VM at the same path as on this Mac (git ship relies on it)"
 }
 
 start() {
   coop start "$1" # Lima forwards the VM's localhost ports (Paseo) itself
   coop ssh-config "$1"
+  alias_write "$1"
 }
 
 update() {
-  local host="coop-$1"
+  local host="vm-$1"
   push_dotfiles "$host"
   # Replay the VM's own commits on this Mac's. Those git ship already pushed
   # came back re-signed (same changes, new commits), so the rebase drops them.
@@ -193,18 +248,18 @@ check() {
   profile="$(cat "$VMS/$1/profile")"
   local scripts=("$DOTFILES/vm/check.sh")
   [ ! -f "$DOTFILES/vm/profiles/$profile/check.sh" ] || scripts+=("$DOTFILES/vm/profiles/$profile/check.sh")
-  cat "${scripts[@]}" | ssh "coop-$1" bash -ls
+  run_in "vm-$1" VM_NAME="$1" -- "${scripts[@]}"
 }
 
 shell() {
-  local host="coop-$1" dir
+  local host="vm-$1" dir
   dir="$(guest_dir "$host")" || exit 1
   ssh -t "$host" "cd $(printf %q "$dir") && exec \$SHELL -l"
 }
 
 code() {
   local dir
-  dir="$(guest_dir "coop-$1")" || exit 1
+  dir="$(guest_dir "vm-$1")" || exit 1
   coop editor "$1" --project "$dir"
 }
 
@@ -212,6 +267,7 @@ destroy() {
   read -r -p "Destroy $1 and everything in it? [y/N] " answer
   [ "$answer" = y ] || { echo "Aborted."; exit 1; }
   coop destroy "$1"
+  alias_remove "$1"
   rm -rf "${VMS:?}/$1"
 }
 
@@ -235,6 +291,7 @@ shift
 case "$cmd" in
   create) create "$@" ;;
   list) [ $# -eq 0 ] || usage; list ;;
+  _connect) [ $# -eq 1 ] || usage; connect "$1" ;;
   update | start | stop | check | ssh | code | destroy | which)
     [ $# -le 1 ] || usage
     name="$(resolve "${1:-}")"

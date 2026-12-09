@@ -20,14 +20,14 @@ case "$top" in
   *) echo "git ship: $top is not under ~/Code" >&2; exit 1 ;;
 esac
 
-if ! ssh "coop-$vm" test -d "$rel/.git"; then
+if ! ssh "vm-$vm" test -d "$rel/.git"; then
   echo "git ship: $vm has no repo at ~/$rel; clone it there first (same path as on the host)" >&2
   exit 1
 fi
 
 if [ -n "${1:-}" ]; then
   branch="$1"
-elif ! branch="$(ssh "coop-$vm" git -C "$rel" symbolic-ref --quiet --short HEAD)"; then
+elif ! branch="$(ssh "vm-$vm" git -C "$rel" symbolic-ref --quiet --short HEAD)"; then
   echo "git ship: no branch checked out in $vm:~/$rel; name one: git ship <branch>" >&2
   exit 1
 fi
@@ -40,7 +40,7 @@ fi
 
 # 1. Fetch the agent's branch into a private ref, rejecting malformed objects.
 vm_ref="refs/vm/$branch"
-git -c transfer.fsckObjects=true fetch --no-tags "coop-$vm:$rel" "+refs/heads/$branch:$vm_ref"
+git -c transfer.fsckObjects=true fetch --no-tags "vm-$vm:$rel" "+refs/heads/$branch:$vm_ref"
 git fetch --quiet origin
 
 # 2. Find what is new. If the branch was shipped before, the agent must have

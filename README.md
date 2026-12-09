@@ -31,6 +31,7 @@ Run `./rebuild.sh` after editing any config. It uses the profile `bootstrap.sh` 
 ```sh
 vm create personal        # or: vm create work --profile agent --cpus 8 --memory 32768
 vm ssh                    # shell in the VM, in the directory matching this one
+scp file vm-personal:     # each VM has an SSH alias, vm-<name>
 vm update                 # push this Mac's dotfiles into the VM and reapply them
 git ship                  # from a repo under ~/Code: sign and push the agent's branch
 ```
