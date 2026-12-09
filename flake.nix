@@ -44,17 +44,22 @@
         };
     in
     {
-      # My everyday Mac: the full set of apps and tools.
-      darwinConfigurations.personal = mkHost {
+      # My everyday Mac: the full set of apps and tools, YubiKey signing.
+      darwinConfigurations.main = mkHost {
         user = "loris";
-        profile = ./profiles/personal.nix;
+        profile = ./profiles/main.nix;
       };
 
-      # A dedicated machine for coding agents: the dev tools only, no personal
-      # apps, and commits signed with that machine's own SSH key.
-      darwinConfigurations.agents = mkHost {
-        user = "paseo";
-        profile = ./profiles/agents.nix;
+      # Always-on machine for personal coding agents, signing with its own key.
+      darwinConfigurations.server-agents = mkHost {
+        user = "loris";
+        profile = ./profiles/server-agents.nix;
+      };
+
+      # Always-on machine serving apps (placeholder, see the profile).
+      darwinConfigurations.server-apps = mkHost {
+        user = "loris";
+        profile = ./profiles/server-apps.nix;
       };
     };
 }

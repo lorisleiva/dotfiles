@@ -6,10 +6,11 @@
 
 Each machine runs one profile: the shared modules (`modules/`) plus a profile on top (`profiles/`), declared in `flake.nix` with the macOS account it is for.
 
-| Profile | Account | What it is |
-|---|---|---|
-| `personal` | `loris` | My everyday Mac: dev tools, apps, the PHP/web stack, commits signed with GPG. |
-| `agents` | `paseo` | A dedicated machine for coding agents: dev tools only, no personal apps or keys, commits signed with the machine's own SSH key. |
+| Profile | What it is |
+|---|---|
+| `main` | My everyday Mac: dev tools, apps, the PHP/web stack, herdr, commits signed with a YubiKey. Coding agents run in a sandboxed VM (`bin/agent-vm`), shipped with `git ship`. |
+| `server-agents` | An always-on machine for coding agents: commits signed with the machine's own SSH key. |
+| `server-apps` | An always-on machine serving apps, with no coding agents (placeholder). |
 
 To use these on your own machine, change the account names in `flake.nix` (or add a profile of your own).
 
@@ -17,7 +18,7 @@ To use these on your own machine, change the account names in `flake.nix` (or ad
 
 1. Git clone to `~/Code/dotfiles`
 2. Make sure the config fits your needs (`flake.nix`, `modules/`, `profiles/`)
-3. Run `./bootstrap.sh <profile>`, e.g. `./bootstrap.sh personal`
+3. Run `./bootstrap.sh <profile>`, e.g. `./bootstrap.sh main`
 
 ## Everyday changes
 

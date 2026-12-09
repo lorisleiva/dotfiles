@@ -1,20 +1,29 @@
 # My everyday Mac: everything in the shared modules, plus the apps I use day
-# to day, the PHP/web stack for local sites, herdr, and GPG commit signing.
+# to day, the PHP/web stack for local sites, herdr, YubiKey signing, and coop
+# for running coding agents in a sandboxed VM (see bin/agent-vm).
 { user, ... }:
 
 {
+  imports = [
+    ../modules/herdr.nix
+    ../modules/yubikey.nix
+  ];
+
   homebrew = {
     taps = [
       "blendle/blendle"
       "shivammathur/php"
       "withgraphite/tap"
+      {
+        name = "trailofbits/coop";
+        clone_target = "https://github.com/trailofbits/coop";
+      }
     ];
 
     brews = [
       "cloudflared"
       "dnsmasq"
       "flock"
-      "herdr"
       "mas"
       "nginx"
       "openssl@3"
@@ -22,7 +31,6 @@
       "php@8.1"
       "php@8.2"
       "pidof"
-      "pinentry-mac"
       "pipx"
       "pyenv"
       "python@3.12"
@@ -30,6 +38,7 @@
       "yarn"
       # tapped formulae (full paths)
       "shivammathur/php/php@8.0"
+      "trailofbits/coop/coop"
       "withgraphite/tap/graphite"
     ];
 
@@ -50,7 +59,6 @@
       "flux-app"
       "github"
       "google-chrome"
-      "gpg-suite"
       "handy"
       "imageoptim"
       "insomnia"
@@ -76,13 +84,8 @@
   };
 
   home-manager.users.${user} =
-    { config, pkgs, ... }:
-    let
-      dotfiles = "${config.home.homeDirectory}/.dotfiles";
-    in
+    { pkgs, ... }:
     {
-      imports = [ ../herdr-plus.nix ];
-
       home.packages = with pkgs; [
         doctl
         gifski
@@ -91,16 +94,5 @@
       ];
 
       home.sessionVariables.EDITOR = "code";
-
-      programs.git.settings.user.signingkey = "6A6BFEB7EC92C347";
-
-      home.file.".gnupg/gpg-agent.conf".text = ''
-        default-cache-ttl 600
-        max-cache-ttl 7200
-        pinentry-program /opt/homebrew/bin/pinentry-mac
-      '';
-
-      home.file.".config/herdr".source =
-        config.lib.file.mkOutOfStoreSymlink "${dotfiles}/home/.config/herdr";
     };
 }

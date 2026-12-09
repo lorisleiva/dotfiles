@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Applies the config to this machine.
 # Usage: ./rebuild.sh [profile]   (the profile bootstrap.sh used is remembered;
-# pass one to set or change it, e.g. `./rebuild.sh personal` the first time).
+# pass one to set or change it, e.g. `./rebuild.sh main` the first time).
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROFILE_FILE="$HOME/.config/dotfiles/profile"
@@ -13,7 +13,7 @@ if [ -n "${1:-}" ]; then
 elif [ -f "$PROFILE_FILE" ]; then
   PROFILE="$(cat "$PROFILE_FILE")"
 else
-  echo "No profile remembered for this machine. Run once with one: ./rebuild.sh <profile> (e.g. personal, agents)"
+  echo "No profile remembered for this machine. Run once with one: ./rebuild.sh <profile> (main, server-agents or server-apps)"
   exit 1
 fi
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Takes a fresh Mac from nothing to a built nix-darwin config.
-# Usage: ./bootstrap.sh <profile>   (a darwinConfigurations name in flake.nix: personal, agents)
+# Usage: ./bootstrap.sh <profile>   (a darwinConfigurations name in flake.nix: main, server-agents, server-apps)
 # Run this once. After it finishes, use ./rebuild.sh for every later change.
 set -euo pipefail
 
@@ -9,7 +9,7 @@ PROFILE="${1:-}"
 PROFILE_FILE="$HOME/.config/dotfiles/profile"
 
 if [ -z "$PROFILE" ]; then
-  echo "Usage: ./bootstrap.sh <profile>   (e.g. personal, agents)"
+  echo "Usage: ./bootstrap.sh <profile>   (main, server-agents or server-apps)"
   exit 1
 fi
 
@@ -42,7 +42,7 @@ NIX_BIN="$(command -v nix)"
 sudo "$NIX_BIN" run github:nix-darwin/nix-darwin/nix-darwin-26.05#darwin-rebuild -- \
   switch --flake "$HOME/.dotfiles#$PROFILE"
 
-if [ "$PROFILE" = "personal" ]; then
+if [ "$PROFILE" = "main" ]; then
   echo "==> Step 5: PHP extras (Homebrew PHP now exists after the switch)"
   # These have no clean Nix equivalent while PHP stays on Homebrew.
   if command -v pecl >/dev/null 2>&1; then
