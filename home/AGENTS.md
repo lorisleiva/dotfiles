@@ -1,6 +1,6 @@
-# Loris' agent instructions
+# Agent instructions
 
-These are common instructions for Loris' agents across all scenarios.
+These are common instructions for my agents across all scenarios.
 
 ## General guidelines
 

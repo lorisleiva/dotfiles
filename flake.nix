@@ -61,8 +61,31 @@
             profile
           ];
         };
+
+      # A VM made by `vm create --profile <profile>` (bin/vm): Ubuntu under
+      # coop, user `ubuntu`, Home Manager on its own (no nix-darwin).
+      mkVm =
+        profile:
+        home-manager.lib.homeManagerConfiguration {
+          pkgs = import nixpkgs {
+            system = "aarch64-linux";
+            config.allowUnfree = true;
+          };
+          extraSpecialArgs = {
+            user = "ubuntu";
+            pkgs-unstable = unstableFor "aarch64-linux";
+          };
+          modules = [
+            ./modules/home/base.nix
+            ./modules/home/vm.nix
+            ./modules/home/vm-${profile}.nix
+          ];
+        };
     in
     {
+      # Sandbox for coding agents: no sudo, no credentials, Paseo inside.
+      homeConfigurations.vm-agent = mkVm "agent";
+
       # My everyday Mac: the full set of apps and tools, YubiKey signing.
       darwinConfigurations.main = mkHost {
         user = "loris";

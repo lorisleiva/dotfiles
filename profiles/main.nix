@@ -1,6 +1,6 @@
 # My everyday Mac: everything in the shared modules, plus the apps I use day
 # to day, herdr, YubiKey signing, and coop for running coding agents in a
-# sandboxed VM (see bin/agent-vm).
+# sandboxed VM (see bin/vm).
 { user, ... }:
 
 {

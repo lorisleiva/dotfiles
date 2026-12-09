@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# Sandboxed Linux VMs on this Mac, built on coop (Lima) and set up from these
+# dotfiles, so a VM gets the same tools and shell as the Macs.
+#
+# Usage:
+#   vm create <name> [--profile agent] [--cpus N] [--memory MiB] [--disk GiB]
+#   vm update [name]    push this Mac's dotfiles into the VM and reapply them
+#   vm start [name]     start it again after a stop or a reboot
+#   vm stop [name]
+#   vm check [name]     verify its setup (tools, hardening, services)
+#   vm ssh [name]       shell in the VM, in the directory matching this one
+#   vm code [name]      VS Code on the VM, in the directory matching this one
+#   vm destroy [name]   delete it and everything in it
+#   vm list
+#   vm which [name]     print the VM a command would use (for git ship)
+#
+# [name] can be left out when there is exactly one VM.
+#
+# A profile (vm/profiles/<profile>/) is a VM's purpose: its default sizes, a
+# provisioning script run once at creation (the only time the VM's user has
+# sudo, for profiles that remove it), checks, and a Home Manager config
+# (modules/home/vm-<profile>.nix). Every VM first gets vm/system.sh, then Nix
+# and its Home Manager config (vm/user.sh), from this Mac's dotfiles checkout
+# pushed to ~/Code/dotfiles in the VM; `vm update` pushes it again.
+#
+# Profile `agent` (the default): coding agents with no git or GitHub
+# credentials, committing unsigned for `git ship` to re-sign and push; model
+# credentials stay on the host through coop's proxy (`coop proxy setup`). No
+# sudo, no docker, and no Tailscale range except the hosts listed, one per
+# line, in ~/.config/vm/<name>.allow (kept out of this repo), resolved
+# here at creation. Paseo runs inside, on a host port picked at creation.
+set -euo pipefail
+
+DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+VMS="$HOME/.vm" # one directory per VM; coop names the instance after it
+
+usage() { sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+die() { echo "vm: $*" >&2; exit 1; }
+
+names() {
+  local f
+  for f in "$VMS"/*/profile; do
+    [ ! -f "$f" ] || basename "$(dirname "$f")"
+  done
+}
+
+# The VM a command acts on: the one named, else the only one.
+resolve() {
+  if [ -n "${1:-}" ]; then
+    [ -f "$VMS/$1/profile" ] || die "no VM named $1 (see: vm list)"
+    echo "$1"
+    return
+  fi
+  local all
+  all="$(names)"
+  case "$(printf '%s' "$all" | grep -c .)" in
+    1) echo "$all" ;;
+    0) die "no VMs yet: vm create <name>" ;;
+    *) die "several VMs, name one: $(echo $all)" ;;
+  esac
+}
+
+# The directory in the VM matching the current one (same path relative to
+# home), or the VM's home with a notice when the VM has no such directory.
+guest_dir() {
+  local host="$1" rel="" home dir
+  case "$PWD/" in "$HOME/"*) rel="${PWD#"$HOME"}" rel="${rel#/}" ;; esac
+  home="$(ssh "$host" 'printf %s "$HOME"')" || die "cannot reach $host (is the VM running? vm start)"
+  dir="$home${rel:+/$rel}"
+  if ! ssh "$host" test -d "$(printf %q "$dir")"; then
+    echo "vm: ~/$rel is not in the VM, opening ~ instead" >&2
+    dir="$home"
+  fi
+  echo "$dir"
+}
+
+push_dotfiles() {
+  local host="$1"
+  if [ -n "$(git -C "$DOTFILES" status --porcelain --untracked-files=no)" ]; then
+    echo "vm: note, uncommitted dotfiles changes are not pushed" >&2
+  fi
+  git -C "$DOTFILES" push --quiet --force "$host:Code/dotfiles" HEAD:refs/heads/host
+}
+
+# run_in <host> [VAR=value...] -- <script...>: run scripts in the VM with bash.
+run_in() {
+  local host="$1" exports=""
+  shift
+  while [ "$1" != -- ]; do
+    exports="${exports}export $(printf %q "$1")"$'\n'
+    shift
+  done
+  shift
+  { printf '%s' "$exports"; cat "$@"; } | ssh "$host" bash -ls
+}
+
+pick_port() {
+  local p="$1" taken
+  taken="$(cat "$VMS"/*/paseo-port 2>/dev/null || true)"
+  while lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1 || grep -qx "$p" <<<"$taken"; do
+    p=$((p + 1))
+  done
+  echo "$p"
+}
+
+create() {
+  local name="" profile=agent cpus="" memory="" disk=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --profile) profile="$2"; shift 2 ;;
+      --cpus) cpus="$2"; shift 2 ;;
+      --memory) memory="$2"; shift 2 ;;
+      --disk) disk="$2"; shift 2 ;;
+      -*) usage ;;
+      *) [ -z "$name" ] || usage; name="$1"; shift ;;
+    esac
+  done
+  [ -n "$name" ] || usage
+  local dir="$VMS/$name" pdir="$DOTFILES/vm/profiles/$profile" host="coop-$name"
+  [ -d "$pdir" ] || die "no profile $profile (in vm/profiles/)"
+  [ ! -e "$dir" ] || die "$name already exists ($dir). Destroy it first."
+
+  local CPUS MEMORY DISK PASEO_PORT_FROM=""
+  # shellcheck disable=SC1091
+  . "$pdir/defaults"
+  cpus="${cpus:-$CPUS}" memory="${memory:-$MEMORY}" disk="${disk:-$DISK}"
+
+  # Resolve allowed tailnet hosts here, where Tailscale's DNS is available.
+  local allow_file="$HOME/.config/vm/$name.allow" allow_ips="" allow_hosts="" h ip
+  if [ -f "$allow_file" ]; then
+    for h in $(grep -Ev '^[[:space:]]*(#|$)' "$allow_file"); do
+      ip="$(dscacheutil -q host -a name "$h" | awk '/^ip_address:/ { print $2; exit }')"
+      [ -n "$ip" ] || die "cannot resolve $h"
+      allow_ips="${allow_ips:+$allow_ips, }$ip"
+      allow_hosts="${allow_hosts:+$allow_hosts; }$h ($ip)"
+    done
+  fi
+
+  mkdir -p "$dir"
+  echo "$profile" > "$dir/profile"
+  local paseo_listen=""
+  if [ -n "$PASEO_PORT_FROM" ]; then
+    pick_port "$PASEO_PORT_FROM" > "$dir/paseo-port"
+    paseo_listen="127.0.0.1:$(cat "$dir/paseo-port")"
+  fi
+
+  # coop's default image (Ubuntu + the agent CLIs): built once, reused while current.
+  coop setup --yes
+  (cd "$dir" && coop up . --name "$name" --vcpus "$cpus" --mem "$memory" --disk "$disk")
+  coop ssh-config "$name"
+
+  run_in "$host" -- "$DOTFILES/vm/system.sh"
+  ssh "$host" 'git init --quiet --initial-branch=main ~/Code/dotfiles'
+  push_dotfiles "$host"
+  local origin
+  origin="$(git -C "$DOTFILES" remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#')"
+  ssh "$host" "cd ~/Code/dotfiles && git merge --quiet --ff-only host && git remote add origin $(printf %q "$origin")"
+  run_in "$host" PROFILE="$profile" PASEO_LISTEN="$paseo_listen" -- "$DOTFILES/vm/user.sh"
+  [ ! -f "$pdir/provision.sh" ] || run_in "$host" ALLOW_IPS="$allow_ips" ALLOW_HOSTS="$allow_hosts" -- "$pdir/provision.sh"
+
+  # Reboot once: proves everything comes back on its own, without sudo.
+  coop stop "$name"
+  start "$name"
+  check "$name"
+
+  echo
+  echo "vm: $name is ready ($profile, $cpus CPUs, $memory MiB, $disk GiB)."
+  [ -z "$paseo_listen" ] || echo "  Paseo app: add a direct host at $paseo_listen"
+  echo "  Repos:     clone them in the VM at the same path as on this Mac (git ship relies on it)"
+}
+
+start() {
+  coop start "$1" # Lima forwards the VM's localhost ports (Paseo) itself
+  coop ssh-config "$1"
+}
+
+update() {
+  local host="coop-$1"
+  push_dotfiles "$host"
+  # Replay the VM's own commits on this Mac's. Those git ship already pushed
+  # came back re-signed (same changes, new commits), so the rebase drops them.
+  if ! ssh "$host" 'cd ~/Code/dotfiles && { git rebase --quiet host || { git rebase --abort 2>/dev/null; exit 1; }; }'; then
+    die "cannot rebase the VM's dotfiles onto this Mac's (see above): ship or drop the VM's own commits first"
+  fi
+  local ahead
+  ahead="$(ssh "$host" 'git -C ~/Code/dotfiles rev-list --count host..HEAD')"
+  [ "$ahead" = 0 ] || echo "vm: the VM's dotfiles have $ahead commit(s) this Mac doesn't (applied too): git ship them"
+  ssh "$host" vm-switch
+}
+
+check() {
+  local profile
+  profile="$(cat "$VMS/$1/profile")"
+  local scripts=("$DOTFILES/vm/check.sh")
+  [ ! -f "$DOTFILES/vm/profiles/$profile/check.sh" ] || scripts+=("$DOTFILES/vm/profiles/$profile/check.sh")
+  cat "${scripts[@]}" | ssh "coop-$1" bash -ls
+}
+
+shell() {
+  local host="coop-$1" dir
+  dir="$(guest_dir "$host")" || exit 1
+  ssh -t "$host" "cd $(printf %q "$dir") && exec \$SHELL -l"
+}
+
+code() {
+  local dir
+  dir="$(guest_dir "coop-$1")" || exit 1
+  coop editor "$1" --project "$dir"
+}
+
+destroy() {
+  read -r -p "Destroy $1 and everything in it? [y/N] " answer
+  [ "$answer" = y ] || { echo "Aborted."; exit 1; }
+  coop destroy "$1"
+  rm -rf "${VMS:?}/$1"
+}
+
+list() {
+  local n running
+  running="$(coop list --json | jq -r '.[] | select(.state == "running") | .name')"
+  for n in $(names); do
+    printf '%-16s %-10s %-8s %s\n' "$n" "$(cat "$VMS/$n/profile")" \
+      "$(grep -qx "$n" <<<"$running" && echo running || echo stopped)" \
+      "$([ -f "$VMS/$n/paseo-port" ] && echo "paseo 127.0.0.1:$(cat "$VMS/$n/paseo-port")")"
+  done
+  if [ -d "$HOME/.agent-vm" ] && [ -n "$(ls -A "$HOME/.agent-vm")" ]; then
+    echo "Made by the old agent-vm (remove with: coop destroy <name> && rm -rf ~/.agent-vm/<name>):"
+    ls "$HOME/.agent-vm" | sed 's/^/  /'
+  fi
+}
+
+[ $# -ge 1 ] || usage
+cmd="$1"
+shift
+case "$cmd" in
+  create) create "$@" ;;
+  list) [ $# -eq 0 ] || usage; list ;;
+  update | start | stop | check | ssh | code | destroy | which)
+    [ $# -le 1 ] || usage
+    name="$(resolve "${1:-}")"
+    case "$cmd" in
+      update) update "$name" ;;
+      start) start "$name" ;;
+      stop) coop stop "$name" ;;
+      check) check "$name" ;;
+      ssh) shell "$name" ;;
+      code) code "$name" ;;
+      destroy) destroy "$name" ;;
+      which) echo "$name" ;;
+    esac
+    ;;
+  *) usage ;;
+esac

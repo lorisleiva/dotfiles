@@ -5,14 +5,14 @@
 # at the same path (~/Code/@org/repo), which is how the VM side is found
 # without any configured remote. Defaults: the branch currently checked out
 # in that repo inside the VM (i.e. the one the agent is working on), and the
-# VM named by $AGENT_VM (else "personal").
+# only VM made with `vm create` (name it when there are several).
 #
 # Steps: fetch the branch from the VM (git objects only, fsck-checked), show
 # what changed and flag files that run code on their own, ask to continue,
 # then re-sign the new commits with your key and push them.
 set -euo pipefail
 
-vm="${2:-${AGENT_VM:-personal}}"
+vm="${2:-$("$(dirname "$0")/vm" which)}"
 
 top="$(git rev-parse --show-toplevel)"
 case "$top" in
