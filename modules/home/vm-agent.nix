@@ -27,7 +27,12 @@ in
 
   # Paseo daemon, as a user service (lingering, so it runs from boot). The
   # host reaches it through Lima's forward of the port chosen by `vm create`
-  # (written to ~/.config/vm/paseo.env). Relay off: only that forward.
+  # (written to ~/.config/vm/paseo.env). Relay off: only that forward, which
+  # the host may share on its tailnet with `tailscale serve`. The daemon only
+  # accepts Host headers for localhost and IPs unless listed, so its tailnet
+  # names (*.ts.net) are allowed; set a password with `paseo daemon
+  # set-password` before sharing it. The config is only seeded once, so the
+  # daemon's own edits (password, settings) survive later switches.
   home.activation.paseo = lib.hm.dag.entryAfter [ "fnmDefaultNode" ] ''
     if [ "$(${npmPrefix}/bin/paseo --version 2>/dev/null)" != ${paseoVersion} ]; then
       run env PATH=${nodeBin}:$PATH NPM_CONFIG_PREFIX=${npmPrefix} \
@@ -35,7 +40,7 @@ in
     fi
     if [ ! -e ${home}/.paseo/config.json ]; then
       run mkdir -p ${home}/.paseo
-      run sh -c 'echo "{\"version\":1,\"daemon\":{\"relay\":{\"enabled\":false}}}" > ${home}/.paseo/config.json'
+      run sh -c 'echo "{\"version\":1,\"daemon\":{\"relay\":{\"enabled\":false},\"hostnames\":[\".ts.net\"]}}" > ${home}/.paseo/config.json'
     fi
   '';
 
