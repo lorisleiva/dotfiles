@@ -77,7 +77,7 @@ for c in $(git rev-list --reverse "$base..$vm_ref"); do
 done
 echo
 echo "── Total: $count commit(s)"
-git -c core.quotePath=true diff --shortstat --color=auto "$base" "$vm_ref"
+git -c core.quotePath=true --no-pager diff --shortstat --color=auto "$base" "$vm_ref"
 risky="$(git diff --name-only "$base" "$vm_ref" | grep -E '(^|/)\.[^/]+|(^|/)build\.rs$|(^|/)Cargo\.toml$|(^|/)package\.json$|(^|/)rust-toolchain|(^|/)ci/|(^|/)Makefile$' || true)"
 if [ -n "$risky" ]; then
   echo
