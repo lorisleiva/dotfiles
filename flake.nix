@@ -3,6 +3,8 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
+    # Command-line tools: the release channel above only gets fixes.
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
     nix-darwin.inputs.nixpkgs.follows = "nixpkgs";
 
@@ -19,14 +21,25 @@
       nix-homebrew,
       home-manager,
       nixpkgs,
+      nixpkgs-unstable,
     }:
     let
+      unstableFor =
+        system:
+        import nixpkgs-unstable {
+          inherit system;
+          config.allowUnfree = true;
+        };
+
       # One machine setup: the shared modules plus a profile on top.
       # `user` is the macOS account the setup is for; bootstrap.sh checks it.
       mkHost =
         { user, profile }:
         nix-darwin.lib.darwinSystem {
-          specialArgs = { inherit user; };
+          specialArgs = {
+            inherit user;
+            pkgs-unstable = unstableFor "aarch64-darwin";
+          };
           modules = [
             ./modules/darwin.nix
             ./modules/homebrew.nix
@@ -35,8 +48,14 @@
             {
               home-manager.useGlobalPkgs = true;
               home-manager.useUserPackages = true;
-              home-manager.extraSpecialArgs = { inherit user; };
-              home-manager.users.${user} = import ./modules/home.nix;
+              home-manager.extraSpecialArgs = {
+                inherit user;
+                pkgs-unstable = unstableFor "aarch64-darwin";
+              };
+              home-manager.users.${user}.imports = [
+                ./modules/home/base.nix
+                ./modules/home/darwin.nix
+              ];
               home-manager.backupFileExtension = "backup";
             }
             profile

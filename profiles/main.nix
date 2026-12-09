@@ -1,6 +1,6 @@
 # My everyday Mac: everything in the shared modules, plus the apps I use day
-# to day, the PHP/web stack for local sites, herdr, YubiKey signing, and coop
-# for running coding agents in a sandboxed VM (see bin/agent-vm).
+# to day, herdr, YubiKey signing, and coop for running coding agents in a
+# sandboxed VM (see bin/agent-vm).
 { user, ... }:
 
 {
@@ -11,9 +11,6 @@
 
   homebrew = {
     taps = [
-      "blendle/blendle"
-      "shivammathur/php"
-      "withgraphite/tap"
       {
         name = "trailofbits/coop";
         clone_target = "https://github.com/trailofbits/coop";
@@ -21,20 +18,11 @@
     ];
 
     brews = [
-      "cloudflared"
-      "dnsmasq"
       "flock"
       "mas"
-      "nginx"
-      "openssl@3"
       "pidof"
-      "pipx"
-      "pyenv"
-      "python@3.12"
-      "yarn"
       # tapped formulae (full paths)
       "trailofbits/coop/coop"
-      "withgraphite/tap/graphite"
     ];
 
     casks = [
@@ -77,9 +65,9 @@
   };
 
   home-manager.users.${user} =
-    { pkgs, ... }:
+    { pkgs-unstable, ... }:
     {
-      home.packages = with pkgs; [
+      home.packages = with pkgs-unstable; [
         doctl
         gifski
         graphviz

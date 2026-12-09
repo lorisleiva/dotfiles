@@ -13,6 +13,10 @@ if [ -z "$PROFILE" ]; then
   exit 1
 fi
 
+# Every step is safe to repeat: if one fails (a flaky Homebrew download, say),
+# fix the cause and rerun this script rather than ./rebuild.sh.
+trap 'echo; echo "bootstrap: failed. Fix the cause above, then rerun ./bootstrap.sh $PROFILE" >&2' ERR
+
 echo "==> Step 1: Determinate Nix"
 if command -v nix >/dev/null 2>&1; then
   echo "    nix already installed, skipping"
@@ -42,16 +46,5 @@ NIX_BIN="$(command -v nix)"
 sudo "$NIX_BIN" run github:nix-darwin/nix-darwin/nix-darwin-26.05#darwin-rebuild -- \
   switch --flake "$HOME/.dotfiles#$PROFILE"
 
-if [ "$PROFILE" = "main" ]; then
-  echo "==> Step 5: PHP extras (Homebrew PHP now exists after the switch)"
-  # These have no clean Nix equivalent while PHP stays on Homebrew.
-  if command -v pecl >/dev/null 2>&1; then
-    sudo pecl install imagick xdebug || echo "    pecl step skipped/failed, run manually if needed"
-  fi
-  if command -v composer >/dev/null 2>&1; then
-    composer global require laravel/valet
-    valet install
-  fi
-fi
-
-echo "==> Done. Use ./rebuild.sh for future changes."
+echo "==> Done. Log out and back in (fonts installed by the first switch only"
+echo "    show up in apps after that), then use ./rebuild.sh for future changes."

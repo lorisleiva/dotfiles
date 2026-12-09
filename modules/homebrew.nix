@@ -20,21 +20,9 @@
       "anomalyco/tap"
     ];
 
+    # Command-line tools come from Nix (modules/home/base.nix) so the Macs and
+    # the agent VMs share them; Homebrew keeps what Nix can't or shouldn't own.
     brews = [
-      "autojump"
-      "bash"
-      "composer"
-      "mysql"
-      "neovim"
-      "nvm"
-      "php"
-      "pnpm"
-      "pure"
-      {
-        name = "redis";
-        restart_service = "changed";
-      }
-      "tmux"
       "xcodegen"
       # tapped formulae (full paths)
       "anomalyco/tap/opencode"

@@ -1,14 +1,13 @@
-# Paths ordered by increasing priority.
+# Paths ordered by increasing priority. System directories are already on
+# PATH, after Nix's: prepending them here would shadow Nix tools (e.g. Apple's
+# git over Home Manager's).
+typeset -U path PATH
 
-# Global bin directories
-export PATH="/opt/local/bin:/opt/local/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+# Personal bin directories
 export PATH="$HOME/.local/bin:$HOME/.bin:$HOME/bin:$PATH"
 
 # Global composer
 export PATH="$HOME/.composer/vendor/bin:$PATH"
-
-# RabbitMQ
-export PATH="/usr/local/opt/rabbitmq/sbin:$PATH"
 
 # LaTeX
 export PATH="/Library/TeX/texbin:$PATH"

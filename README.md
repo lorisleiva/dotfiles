@@ -4,11 +4,11 @@
 
 ## Profiles
 
-Each machine runs one profile: the shared modules (`modules/`) plus a profile on top (`profiles/`), declared in `flake.nix` with the macOS account it is for.
+Each machine runs one profile: the shared modules (`modules/`) plus a profile on top (`profiles/`), declared in `flake.nix` with the macOS account it is for. Command-line tools (Node via fnm, PHP, Python, Rust, Neovim...) are declared once in `modules/home/base.nix`, from nixpkgs-unstable, so every machine gets the same versions; Homebrew keeps the apps.
 
 | Profile | What it is |
 |---|---|
-| `main` | My everyday Mac: dev tools, apps, the PHP/web stack, herdr, commits signed with a YubiKey. Coding agents run in a sandboxed VM (`bin/agent-vm`), shipped with `git ship`. |
+| `main` | My everyday Mac: dev tools, apps, herdr, commits signed with a YubiKey. Coding agents run in a sandboxed VM (`bin/agent-vm`), shipped with `git ship`. |
 | `server-agents` | An always-on machine for coding agents: commits signed with the machine's own SSH key. |
 | `server-apps` | An always-on machine serving apps, with no coding agents (placeholder). |
 
