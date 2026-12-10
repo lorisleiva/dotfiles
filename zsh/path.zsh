@@ -18,6 +18,9 @@ export PATH="/usr/local/share/dotnet:$PATH"
 # Cargo / Rust
 export PATH="$HOME/.cargo/bin:$PATH"
 
+# Go (`go install` puts binaries here)
+export PATH="$HOME/go/bin:$PATH"
+
 # Solana
 export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 

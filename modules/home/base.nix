@@ -50,6 +50,7 @@ in
     gh
     gnugrep
     gnutar
+    go
     httpie
     jq
     mysql84
