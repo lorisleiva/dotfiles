@@ -25,6 +25,12 @@ in
   # commands/ into ~/.claude on each start, so this goes in rules/ instead.
   home.file.".claude/rules/vm.md".source = ../../home/AGENTS.vm.md;
 
+  # Codex has no rules folder, and coop rewrites ~/.codex/AGENTS.md on each
+  # start. Codex reads AGENTS.override.md instead when it exists, so this one
+  # carries the global instructions followed by the VM's.
+  home.file.".codex/AGENTS.override.md".text =
+    builtins.readFile ../../home/AGENTS.md + "\n" + builtins.readFile ../../home/AGENTS.vm.md;
+
   # Paseo daemon, as a user service (lingering, so it runs from boot). The
   # host reaches it through Lima's forward of the port chosen by `vm create`
   # (written to ~/.config/vm/paseo.env). Relay off: only that forward, which
