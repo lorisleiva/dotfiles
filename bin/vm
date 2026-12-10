@@ -305,26 +305,49 @@ fetch_vm() {
   git -c transfer.fsckObjects=true fetch --quiet --no-tags "$HOST:$REL" "+refs/heads/$1:$2"
 }
 
-# find_base <branch> <tip>: the commit the new work starts from. The remote
-# branch when it exists, else the remote branch the tip is closest to (fewest
-# new commits), so a branch cut from another release line than the default
-# one (e.g. main when the default is 1.x) doesn't take that line's history.
+# find_base <branch> <tip>: the commit the new work starts from, in BASE, and
+# the remote branch a new branch's PR should target, in BASE_BRANCH (empty
+# when the branch is already on origin). The remote branch when it exists,
+# else the remote branch the tip is closest to (fewest new commits), so a
+# branch cut from another release line than the default one (e.g. main when
+# the default is 1.x) doesn't take that line's history.
 find_base() {
-  local branch="$1" tip="$2" ref mb n best="" base=""
+  local branch="$1" tip="$2" ref mb n best=""
+  BASE="" BASE_BRANCH=""
   if git rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null; then
-    git merge-base --is-ancestor "origin/$branch" "$tip" ||
-      die "$branch does not build on origin/$branch: in the VM, git rebase --onto host/$branch shipped/$branch"
-    git rev-parse "origin/$branch"
+    git merge-base --is-ancestor "origin/$branch" "$tip" || not_on_origin "$branch" "$tip"
+    BASE="$(git rev-parse "origin/$branch")"
     return
   fi
   for ref in $(git for-each-ref --format='%(refname)' refs/remotes/origin/); do
     [ "$ref" != refs/remotes/origin/HEAD ] || continue
     mb="$(git merge-base "$ref" "$tip")" || continue
     n="$(git rev-list --count "$mb..$tip")"
-    if [ -z "$best" ] || [ "$n" -lt "$best" ]; then base="$mb" best="$n"; fi
+    if [ -z "$best" ] || [ "$n" -lt "$best" ]; then
+      BASE="$mb" BASE_BRANCH="${ref#refs/remotes/origin/}" best="$n"
+    fi
   done
-  [ -n "$base" ] || die "$branch shares no history with origin"
-  echo "$base"
+  [ -n "$BASE" ] || die "$branch shares no history with origin"
+}
+
+# not_on_origin <branch> <tip>: the tip doesn't build on origin/<branch>.
+# Either the agent hasn't rebased onto its last ship yet, or the branch moved
+# on GitHub since ("Update branch", a review suggestion). refs/vm-host/<branch>
+# holds what the VM last got as host/<branch>: if origin has moved on from it,
+# hand the VM the new origin/<branch> as host/<branch>, with what the agent's
+# commits sit on as shipped/<branch>, so the agent's usual rebase picks it up.
+not_on_origin() {
+  local branch="$1" tip="$2" sent n
+  local rebase="in the VM, git rebase --onto host/$branch shipped/$branch"
+  sent="$(git rev-parse --verify --quiet "refs/vm-host/$branch" || true)"
+  if [ -n "$sent" ] && git merge-base --is-ancestor "$sent" "$tip" &&
+    git merge-base --is-ancestor "$sent" "origin/$branch"; then
+    n="$(git rev-list --count "$sent..origin/$branch")"
+    git push --quiet --force "$HOST:$REL" "refs/remotes/origin/$branch:refs/remotes/host/$branch" "$sent:refs/shipped/$branch"
+    git update-ref "refs/vm-host/$branch" "origin/$branch"
+    die "origin/$branch moved on GitHub ($n new commit(s)), now in the VM as host/$branch: $rebase, then ship again"
+  fi
+  die "$branch does not build on origin/$branch: $rebase"
 }
 
 # summary <from> <to>: each commit, oldest first (full message, then its files),
@@ -383,7 +406,7 @@ pull_fetch() {
       die "the local $branch and the VM's have diverged: in the VM, git rebase --onto host/$branch shipped/$branch"
     FROM="$local_ref"
   fi
-  BASE="$(find_base "$branch" "$VM_REF")"
+  find_base "$branch" "$VM_REF"
   FROM="${FROM:-$BASE}"
   [ "$(git rev-list --count "$FROM..$VM_REF")" -gt 0 ] || { echo "vm: nothing new on $branch in the VM"; exit 0; }
 }
@@ -416,18 +439,34 @@ pull() {
   echo "    Then vm ship (uncommitted changes are amended into the last commit)."
 }
 
-# vm ship [branch]: sign and push the local branch, after amending uncommitted
-# changes into its last commit. When that branch isn't checked out here, pull
-# it first, behind the same single prompt.
+# pulled_unshipped <branch>: the branch came from vm pull and still has
+# something to ship (uncommitted changes, or commits origin doesn't have).
+pulled_unshipped() {
+  git rev-parse --verify --quiet "refs/vm/$1" >/dev/null || return 1
+  [ -z "$(git status --porcelain)" ] || return 0
+  git rev-parse --verify --quiet "refs/remotes/origin/$1" >/dev/null || return 0
+  [ "$(git rev-list --count "origin/$1..HEAD")" -gt 0 ]
+}
+
+# vm ship [branch]: sign and push the VM's branch. Two cases:
+# - the branch is checked out here with pulled work left to ship (vm pull,
+#   maybe tweaks): ship that, amending uncommitted changes into its last
+#   commit; refuse if the agent committed since, so nothing is lost.
+# - otherwise (another branch checked out, or this one with nothing left to
+#   ship, e.g. main in the dotfiles): pull it first, behind the same prompt.
+# Default branch: the one checked out here in the first case, else the one
+# checked out in the VM (so after a ship, the agent's next branch).
 ship() {
   repo_init "$1"
   local branch="${2:-}" current one_step="" dirty="" count
-  [ -n "$branch" ] || branch="$(vm_branch)"
+  current="$(git symbolic-ref --quiet --short HEAD || true)"
+  if [ -z "$branch" ]; then
+    if [ -n "$current" ] && pulled_unshipped "$current"; then branch="$current"; else branch="$(vm_branch)"; fi
+  fi
   git check-ref-format --branch "$branch" >/dev/null || die "bad branch name: $branch"
   echo "vm: $branch from $HOST:~/$REL"
-  current="$(git symbolic-ref --quiet --short HEAD || true)"
 
-  if [ "$current" != "$branch" ]; then
+  if [ "$current" != "$branch" ] || ! pulled_unshipped "$branch"; then
     one_step=1
     clean_tree
     pull_fetch "$branch"
@@ -438,17 +477,16 @@ ship() {
     # Its tip is fine if it's the one pulled, or already in the local branch
     # (it rebased onto what was shipped); record it for shipped/<branch>.
     VM_REF="refs/vm/$branch"
-    git rev-parse --verify --quiet "$VM_REF" >/dev/null || die "$branch was not pulled with vm pull"
     local check="refs/vm-check/$branch" fresh
     fetch_vm "$branch" "$check"
     fresh="$(git rev-parse "$check")"
     git update-ref -d "$check"
     if [ "$fresh" != "$(git rev-parse "$VM_REF")" ] && ! git merge-base --is-ancestor "$fresh" HEAD; then
-      die "the VM's $branch has new commits since vm pull: commit or stash your changes, then vm pull"
+      die "the VM's $branch has new commits since vm pull: git stash, vm pull, git stash pop, then vm ship"
     fi
     git update-ref "$VM_REF" "$fresh"
     git fetch --quiet origin
-    BASE="$(find_base "$branch" HEAD)"
+    find_base "$branch" HEAD
     count="$(git rev-list --count "$BASE..HEAD")"
     dirty="$(git status --porcelain)"
     if [ "$count" -eq 0 ]; then
@@ -480,11 +518,16 @@ ship() {
   # Hand the result back to the agent, who has no access to origin: the signed
   # branch as host/<branch>, and what it was made from as shipped/<branch>.
   git push --quiet --force "$HOST:$REL" "$branch:refs/remotes/host/$branch" "$VM_REF:refs/shipped/$branch"
+  git update-ref "refs/vm-host/$branch" "$branch"
 
-  local url
-  url="$(git remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#; s#\.git$##')"
   echo
-  echo "Open the PR: $url/compare/$branch?expand=1"
+  if [ -n "$BASE_BRANCH" ]; then
+    local url
+    url="$(git remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#; s#\.git$##')"
+    echo "Open the PR (into $BASE_BRANCH): $url/compare/$BASE_BRANCH...$branch?expand=1"
+  else
+    echo "Pushed to origin/$branch (its open PR, if any, is updated)."
+  fi
   echo "In the VM, before going on with $branch: git rebase --onto host/$branch shipped/$branch"
 }
 
