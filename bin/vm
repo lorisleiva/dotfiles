@@ -310,21 +310,25 @@ fetch_vm() {
 # when the branch is already on origin). The remote branch when it exists,
 # else the remote branch the tip is closest to (fewest new commits), so a
 # branch cut from another release line than the default one (e.g. main when
-# the default is 1.x) doesn't take that line's history.
+# the default is 1.x) doesn't take that line's history. Ties go to the branch
+# that moved least past that point (main over a bot's changeset-release/main
+# made from it), then to the default branch.
 find_base() {
-  local branch="$1" tip="$2" ref mb n best=""
+  local branch="$1" tip="$2" ref default mb n m best="" best_m=""
   BASE="" BASE_BRANCH=""
   if git rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null; then
     git merge-base --is-ancestor "origin/$branch" "$tip" || not_on_origin "$branch" "$tip"
     BASE="$(git rev-parse "origin/$branch")"
     return
   fi
-  for ref in $(git for-each-ref --format='%(refname)' refs/remotes/origin/); do
+  default="$(git symbolic-ref --quiet refs/remotes/origin/HEAD || true)"
+  for ref in $default $(git for-each-ref --format='%(refname)' refs/remotes/origin/); do
     [ "$ref" != refs/remotes/origin/HEAD ] || continue
+    [ "$ref" != "$default" ] || [ -z "$best" ] || continue # listed first, then again
     mb="$(git merge-base "$ref" "$tip")" || continue
-    n="$(git rev-list --count "$mb..$tip")"
-    if [ -z "$best" ] || [ "$n" -lt "$best" ]; then
-      BASE="$mb" BASE_BRANCH="${ref#refs/remotes/origin/}" best="$n"
+    n="$(git rev-list --count "$mb..$tip")" m="$(git rev-list --count "$mb..$ref")"
+    if [ -z "$best" ] || [ "$n" -lt "$best" ] || { [ "$n" -eq "$best" ] && [ "$m" -lt "$best_m" ]; }; then
+      BASE="$mb" BASE_BRANCH="${ref#refs/remotes/origin/}" best="$n" best_m="$m"
     fi
   done
   [ -n "$BASE" ] || die "$branch shares no history with origin"
