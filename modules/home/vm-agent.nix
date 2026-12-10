@@ -1,7 +1,12 @@
 # VM profile `agent` (`vm create <name> --profile agent`): a sandbox for coding
 # agents, driven from the host's Paseo app. Hardening (no sudo, tailnet
 # blocked) is done once at creation by vm/profiles/agent/provision.sh.
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   home = config.home.homeDirectory;
@@ -12,6 +17,20 @@ let
   # npm's global prefix, shared by every Node version fnm installs.
   npmPrefix = "${home}/.local";
   nodeBin = "${config.home.sessionVariables.FNM_DIR}/aliases/default/bin";
+
+  # Paseo's Claude provider runs Claude Code with its long built-in system
+  # prompt replaced by a short one adapted from OpenCode's, so the user's
+  # instructions aren't drowned out. CLAUDE.md, rules, memory and the
+  # environment details (date, directory, OS) still load. "Claude (original
+  # prompt)" keeps Claude Code's own, for comparison: drop it once unused.
+  claudeProviders = builtins.toJSON {
+    claude.options.extraArgs.system-prompt-file = "${home}/.config/claude-lean/system.md";
+    claude-original = {
+      extends = "claude";
+      label = "Claude (original prompt)";
+      options = { };
+    };
+  };
 in
 
 {
@@ -31,6 +50,9 @@ in
   home.file.".codex/AGENTS.override.md".text =
     builtins.readFile ../../home/AGENTS.md + "\n" + builtins.readFile ../../home/AGENTS.vm.md;
 
+  # The lean prompt, for the Paseo providers written below.
+  home.file.".config/claude-lean/system.md".source = ../../home/claude-lean.md;
+
   # Paseo daemon, as a user service (lingering, so it runs from boot). The
   # host reaches it through Lima's forward of the port chosen by `vm create`
   # (written to ~/.config/vm/paseo.env). Relay off: only that forward, which
@@ -48,6 +70,12 @@ in
       run mkdir -p ${home}/.paseo
       run sh -c 'echo "{\"version\":1,\"daemon\":{\"relay\":{\"enabled\":false},\"hostnames\":[\".ts.net\"]}}" > ${home}/.paseo/config.json'
     fi
+    # These providers are ours: (re)written on every switch, next to any added
+    # from the app, and applied live when the daemon runs.
+    providers="$(${pkgs.jq}/bin/jq -c --argjson ours '${claudeProviders}' \
+      '(.agents.providers // {}) + $ours | del(.["claude-lean"])' ${home}/.paseo/config.json)"
+    run env PATH=${nodeBin}:$PATH ${npmPrefix}/bin/paseo daemon config set \
+      agents.providers "$providers" --home ${home}/.paseo >/dev/null
   '';
 
   systemd.user.services.paseo = {
