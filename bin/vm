@@ -406,8 +406,13 @@ pull_fetch() {
       echo "vm: nothing new on $branch in the VM"
       exit 0
     fi
-    git merge-base --is-ancestor "$local_ref" "$VM_REF" ||
+    if ! git merge-base --is-ancestor "$local_ref" "$VM_REF"; then
+      # Commits the VM lacks that aren't on origin are this Mac's own: the
+      # agent rebases onto them, rather than this Mac rewriting anything.
+      [ -z "$(git rev-list -n 1 "$local_ref" --not "$VM_REF" --remotes=origin)" ] ||
+        die "the local $branch has commits the VM's doesn't: git push $HOST:$REL $branch:refs/remotes/host/$branch, then ask the agent to rebase onto host/$branch"
       die "the local $branch and the VM's have diverged: in the VM, git rebase --onto host/$branch shipped/$branch"
+    fi
     FROM="$local_ref"
   fi
   find_base "$branch" "$VM_REF"
@@ -486,7 +491,8 @@ ship() {
     fresh="$(git rev-parse "$check")"
     git update-ref -d "$check"
     if [ "$fresh" != "$(git rev-parse "$VM_REF")" ] && ! git merge-base --is-ancestor "$fresh" HEAD; then
-      die "the VM's $branch has new commits since vm pull: git stash, vm pull, git stash pop, then vm ship"
+      [ -z "$(git status --porcelain)" ] || die "the VM's $branch has new commits since vm pull: git stash, vm pull, git stash pop, then vm ship"
+      die "the VM's $branch has new commits since vm pull: vm pull, then vm ship"
     fi
     git update-ref "$VM_REF" "$fresh"
     git fetch --quiet origin
