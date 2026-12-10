@@ -8,7 +8,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl git xz-utils zsh
 # Single-user Nix: /nix belongs to the user, so no root daemon is needed.
 sudo install -d -o "$USER" -g "$USER" /nix
 
-# Non-interactive SSH sessions (`ssh vm cmd`, as `vm update` and `git ship`
+# Non-interactive SSH sessions (`ssh vm cmd`, as `vm update` and `vm ship`
 # use) take PATH from /etc/environment, which coop already writes. Put Nix's
 # profile and fnm's default Node in it (pam_env expands nothing: literal paths).
 extra="$HOME/.nix-profile/bin:$HOME/.local/share/fnm/aliases/default/bin"

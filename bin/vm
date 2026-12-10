@@ -12,7 +12,10 @@
 #   vm code [name]      VS Code on the VM, in the directory matching this one
 #   vm destroy [name]   delete it and everything in it
 #   vm list
-#   vm which [name]     print the VM a command would use (for git ship)
+#   vm pull [branch] [--vm name]  from a repo under ~/Code: bring the agent's
+#                       branch to this Mac, to review and tweak
+#   vm ship [branch] [--vm name]  sign and push it, amending uncommitted changes
+#                       into its last commit (pulls first when not checked out)
 #
 # [name] can be left out when there is exactly one VM. Each VM has an SSH
 # alias, vm-<name>, for ssh, scp, rsync and git.
@@ -25,7 +28,7 @@
 # pushed to ~/Code/dotfiles in the VM; `vm update` pushes it again.
 #
 # Profile `agent` (the default): coding agents with no git or GitHub
-# credentials, committing unsigned for `git ship` to re-sign and push; model
+# credentials, committing unsigned for `vm ship` to re-sign and push; model
 # credentials stay on the host through coop's proxy (`coop proxy setup`). No
 # sudo, no docker, and no Tailscale range except the hosts listed, one per
 # line, in ~/.config/vm/<name>.allow (kept out of this repo), resolved
@@ -36,7 +39,7 @@ DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 VMS="$HOME/.vm" # one directory per VM; coop names the instance after it
 SSH_CONFIG="$HOME/.ssh/config"
 
-usage() { sed -n '5,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 die() { echo "vm: $*" >&2; exit 1; }
 
 names() {
@@ -220,7 +223,7 @@ create() {
   echo "vm: $name is ready ($profile, $cpus CPUs, $memory MiB, $disk GiB)."
   [ -z "$paseo_listen" ] || echo "  Paseo app: add a direct host at $paseo_listen"
   echo "  SSH:       ssh vm-$name (also for scp, rsync and git)"
-  echo "  Repos:     clone them in the VM at the same path as on this Mac (git ship relies on it)"
+  echo "  Repos:     clone them in the VM at the same path as on this Mac (vm pull and vm ship rely on it)"
 }
 
 start() {
@@ -232,14 +235,14 @@ start() {
 update() {
   local host="vm-$1"
   push_dotfiles "$host"
-  # Replay the VM's own commits on this Mac's. Those git ship already pushed
+  # Replay the VM's own commits on this Mac's. Those vm ship already pushed
   # came back re-signed (same changes, new commits), so the rebase drops them.
   if ! ssh "$host" 'cd ~/Code/dotfiles && { git rebase --quiet host || { git rebase --abort 2>/dev/null; exit 1; }; }'; then
     die "cannot rebase the VM's dotfiles onto this Mac's (see above): ship or drop the VM's own commits first"
   fi
   local ahead
   ahead="$(ssh "$host" 'git -C ~/Code/dotfiles rev-list --count host..HEAD')"
-  [ "$ahead" = 0 ] || echo "vm: the VM's dotfiles have $ahead commit(s) this Mac doesn't (applied too): git ship them"
+  [ "$ahead" = 0 ] || echo "vm: the VM's dotfiles have $ahead commit(s) this Mac doesn't (applied too): vm ship them"
   ssh "$host" vm-switch
 }
 
@@ -271,6 +274,220 @@ destroy() {
   rm -rf "${VMS:?}/$1"
 }
 
+# --- Agent work: vm pull / vm ship ------------------------------------------
+# Run from a clone under ~/Code. The same repo sits in the VM at the same path,
+# which is how its side is found without any configured remote.
+
+# repo_init <vm>: go to the top of the current repo and check the VM has it.
+# Sets HOST (the SSH alias) and REL (the repo's path from home).
+repo_init() {
+  local top
+  top="$(git rev-parse --show-toplevel)" || exit 1
+  case "$top" in
+    "$HOME/Code/"*) REL="${top#"$HOME/"}" ;;
+    *) die "$top is not under ~/Code" ;;
+  esac
+  cd "$top"
+  HOST="vm-$1"
+  ssh "$HOST" test -d "$(printf %q "$REL/.git")" ||
+    die "$1 has no repo at ~/$REL: clone it there first (same path as on this Mac)"
+}
+
+# The branch checked out in the VM's repo.
+vm_branch() {
+  ssh "$HOST" git -C "$(printf %q "$REL")" symbolic-ref --quiet --short HEAD ||
+    die "no branch checked out in $HOST:~/$REL: name one"
+}
+
+# fetch_vm <branch> <ref>: the VM's branch into a local ref, git objects only,
+# rejecting malformed ones.
+fetch_vm() {
+  git -c transfer.fsckObjects=true fetch --quiet --no-tags "$HOST:$REL" "+refs/heads/$1:$2"
+}
+
+# find_base <branch> <tip>: the commit the new work starts from. The remote
+# branch when it exists, else the remote branch the tip is closest to (fewest
+# new commits), so a branch cut from another release line than the default
+# one (e.g. main when the default is 1.x) doesn't take that line's history.
+find_base() {
+  local branch="$1" tip="$2" ref mb n best="" base=""
+  if git rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null; then
+    git merge-base --is-ancestor "origin/$branch" "$tip" ||
+      die "$branch does not build on origin/$branch: in the VM, git rebase --onto host/$branch shipped/$branch"
+    git rev-parse "origin/$branch"
+    return
+  fi
+  for ref in $(git for-each-ref --format='%(refname)' refs/remotes/origin/); do
+    [ "$ref" != refs/remotes/origin/HEAD ] || continue
+    mb="$(git merge-base "$ref" "$tip")" || continue
+    n="$(git rev-list --count "$mb..$tip")"
+    if [ -z "$best" ] || [ "$n" -lt "$best" ]; then base="$mb" best="$n"; fi
+  done
+  [ -n "$base" ] || die "$branch shares no history with origin"
+  echo "$base"
+}
+
+# summary <from> <to>: each commit, oldest first (full message, then its files),
+# and the files that run code on their own. The agent wrote the messages, so
+# their control characters (terminal escapes) are shown as ^XX instead of
+# acting on the terminal; git quotes those in file names itself.
+summary() {
+  local from="$1" to="$2" c risky
+  safe() { perl -CSD -pe 's/[\x00-\x08\x0b-\x1f\x7f-\x9f]/sprintf("^%02X", ord $&)/ge'; }
+  for c in $(git rev-list --reverse "$from..$to"); do
+    echo
+    printf '── %s %s\n\n' "$(git log -1 --format=%h "$c")" "$(git log -1 --format=%s "$c" | safe)"
+    git log -1 --format=%b "$c" | safe
+    git -c core.quotePath=true diff-tree --no-commit-id --stat --summary -r --color=auto "$c"
+  done
+  echo
+  echo "── Total: $(git rev-list --count "$from..$to") commit(s)"
+  git -c core.quotePath=true --no-pager diff --shortstat --color=auto "$from" "$to"
+  risky="$(git -c core.quotePath=true diff --name-only "$from" "$to" |
+    grep -E '(^|/)\.[^/]+|(^|/)build\.rs$|(^|/)Cargo\.toml$|(^|/)package\.json$|(^|/)rust-toolchain|(^|/)ci/|(^|/)Makefile$' || true)"
+  if [ -n "$risky" ]; then
+    echo
+    echo "Review these line by line (they run code on build, install, editor open or in CI):"
+    echo "$risky" | sed 's/^/  /'
+  fi
+}
+
+ask() {
+  local answer
+  read -r -p "$1 [y/N] " answer
+  [ "$answer" = y ] || { echo "Aborted."; exit 1; }
+}
+
+clean_tree() {
+  [ -z "$(git status --porcelain)" ] || die "the working tree has uncommitted changes"
+}
+
+# pull_fetch <branch>: fetch the VM's branch to refs/vm-new/<branch> and work
+# out what is new. refs/vm/<branch> keeps the tip last taken (checked out or
+# shipped): pull_take moves it, only once the prompt is accepted, so an
+# aborted pull doesn't count as taken. Sets VM_REF (the fetched tip), BASE
+# and FROM (where the new commits start: the local branch if it has some of
+# them already, else BASE). Exits when there is nothing new.
+pull_fetch() {
+  local branch="$1" taken local_ref="refs/heads/$1"
+  VM_REF="refs/vm-new/$branch"
+  taken="$(git rev-parse --verify --quiet "refs/vm/$branch" || true)"
+  fetch_vm "$branch" "$VM_REF"
+  git fetch --quiet origin
+  if git rev-parse --verify --quiet "$local_ref" >/dev/null; then
+    if git merge-base --is-ancestor "$VM_REF" "$local_ref" || [ "$(git rev-parse "$VM_REF")" = "$taken" ]; then
+      echo "vm: nothing new on $branch in the VM"
+      exit 0
+    fi
+    git merge-base --is-ancestor "$local_ref" "$VM_REF" ||
+      die "the local $branch and the VM's have diverged: in the VM, git rebase --onto host/$branch shipped/$branch"
+    FROM="$local_ref"
+  fi
+  BASE="$(find_base "$branch" "$VM_REF")"
+  FROM="${FROM:-$BASE}"
+  [ "$(git rev-list --count "$FROM..$VM_REF")" -gt 0 ] || { echo "vm: nothing new on $branch in the VM"; exit 0; }
+}
+
+# pull_take <branch>: check out the tip pull_fetch fetched, recorded as taken.
+pull_take() {
+  git update-ref "refs/vm/$1" "$VM_REF"
+  git update-ref -d "$VM_REF"
+  VM_REF="refs/vm/$1"
+  git switch --quiet -C "$1" "$VM_REF"
+}
+
+# vm pull [branch]: bring the VM's branch (default: the one checked out
+# there) to a local branch of the same name, to review and tweak it.
+pull() {
+  repo_init "$1"
+  local branch="${2:-}"
+  [ -n "$branch" ] || branch="$(vm_branch)"
+  git check-ref-format --branch "$branch" >/dev/null || die "bad branch name: $branch"
+  clean_tree
+  echo "vm: $branch from $HOST:~/$REL"
+  pull_fetch "$branch"
+  summary "$FROM" "$VM_REF"
+  echo
+  # Checking out puts the agent's files on this Mac, where some run on their own.
+  ask "Check out $(git rev-list --count "$FROM..$VM_REF") commit(s) on $branch?"
+  pull_take "$branch"
+  echo
+  echo "vm: on $branch. Review: git diff $(git rev-parse --short "$BASE")"
+  echo "    Then vm ship (uncommitted changes are amended into the last commit)."
+}
+
+# vm ship [branch]: sign and push the local branch, after amending uncommitted
+# changes into its last commit. When that branch isn't checked out here, pull
+# it first, behind the same single prompt.
+ship() {
+  repo_init "$1"
+  local branch="${2:-}" current one_step="" dirty="" count
+  [ -n "$branch" ] || branch="$(vm_branch)"
+  git check-ref-format --branch "$branch" >/dev/null || die "bad branch name: $branch"
+  echo "vm: $branch from $HOST:~/$REL"
+  current="$(git symbolic-ref --quiet --short HEAD || true)"
+
+  if [ "$current" != "$branch" ]; then
+    one_step=1
+    clean_tree
+    pull_fetch "$branch"
+    summary "$FROM" "$VM_REF"
+    count="$(git rev-list --count "$BASE..$VM_REF")"
+  else
+    # Pulled before: refuse if the agent committed since, so nothing is lost.
+    # Its tip is fine if it's the one pulled, or already in the local branch
+    # (it rebased onto what was shipped); record it for shipped/<branch>.
+    VM_REF="refs/vm/$branch"
+    git rev-parse --verify --quiet "$VM_REF" >/dev/null || die "$branch was not pulled with vm pull"
+    local check="refs/vm-check/$branch" fresh
+    fetch_vm "$branch" "$check"
+    fresh="$(git rev-parse "$check")"
+    git update-ref -d "$check"
+    if [ "$fresh" != "$(git rev-parse "$VM_REF")" ] && ! git merge-base --is-ancestor "$fresh" HEAD; then
+      die "the VM's $branch has new commits since vm pull: commit or stash your changes, then vm pull"
+    fi
+    git update-ref "$VM_REF" "$fresh"
+    git fetch --quiet origin
+    BASE="$(find_base "$branch" HEAD)"
+    count="$(git rev-list --count "$BASE..HEAD")"
+    dirty="$(git status --porcelain)"
+    if [ "$count" -eq 0 ]; then
+      [ -z "$dirty" ] || die "the last commit is already on origin/$branch: commit your changes instead"
+      echo "vm: nothing new on $branch"
+      exit 0
+    fi
+    summary "$BASE" HEAD
+    if [ -n "$dirty" ]; then
+      echo
+      echo "Uncommitted, to amend into \"$(git log -1 --format=%s HEAD)\":"
+      git -c core.quotePath=true status --short | sed 's/^/  /'
+    fi
+  fi
+
+  echo
+  ask "Sign and push $count commit(s) to origin/$branch?"
+  if [ -n "$one_step" ]; then
+    pull_take "$branch"
+  elif [ -n "$dirty" ]; then
+    git add --all
+    # Unsigned: the rebase below signs it, so one PIN + touch, not two.
+    git -c commit.gpgsign=false commit --quiet --amend --no-edit --no-verify
+  fi
+  # Re-sign the new commits (PIN + touch each), then push (PIN + touch).
+  git rebase --quiet --exec 'git commit --quiet --amend --no-edit --allow-empty --no-verify -S' "$BASE"
+  git push -u origin "$branch"
+
+  # Hand the result back to the agent, who has no access to origin: the signed
+  # branch as host/<branch>, and what it was made from as shipped/<branch>.
+  git push --quiet --force "$HOST:$REL" "$branch:refs/remotes/host/$branch" "$VM_REF:refs/shipped/$branch"
+
+  local url
+  url="$(git remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#; s#\.git$##')"
+  echo
+  echo "Open the PR: $url/compare/$branch?expand=1"
+  echo "In the VM, before going on with $branch: git rebase --onto host/$branch shipped/$branch"
+}
+
 list() {
   local n running
   running="$(coop list --json | jq -r '.[] | select(.state == "running") | .name')"
@@ -292,7 +509,19 @@ case "$cmd" in
   create) create "$@" ;;
   list) [ $# -eq 0 ] || usage; list ;;
   _connect) [ $# -eq 1 ] || usage; connect "$1" ;;
-  update | start | stop | check | ssh | code | destroy | which)
+  pull | ship)
+    branch="" vm=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --vm) [ $# -ge 2 ] || usage; vm="$2"; shift 2 ;;
+        -*) usage ;;
+        *) [ -z "$branch" ] || usage; branch="$1"; shift ;;
+      esac
+    done
+    name="$(resolve "$vm")"
+    "$cmd" "$name" "$branch"
+    ;;
+  update | start | stop | check | ssh | code | destroy)
     [ $# -le 1 ] || usage
     name="$(resolve "${1:-}")"
     case "$cmd" in
@@ -303,7 +532,6 @@ case "$cmd" in
       ssh) shell "$name" ;;
       code) code "$name" ;;
       destroy) destroy "$name" ;;
-      which) echo "$name" ;;
     esac
     ;;
   *) usage ;;

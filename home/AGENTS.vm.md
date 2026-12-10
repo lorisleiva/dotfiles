@@ -5,16 +5,16 @@ You are running inside a Linux VM made for coding agents (`vm create --profile a
 ## What you can and cannot do
 
 - You have no sudo and cannot install system packages. Do not try to work around this.
-- There are no GitHub or git credentials here: clone over HTTPS, never push. The user ships your work from the host with `git ship`, which fetches your branch, re-signs every commit and pushes it.
+- There are no GitHub or git credentials here: clone over HTTPS, never push. The user ships your work from the host with `vm ship`, which fetches your branch, may amend their own tweaks into its last commit, re-signs every commit and pushes it.
 - The Tailscale network is blocked, except the hosts named in the comments of `/etc/nftables.conf` (none if there are no comments). The public internet works.
 - Model access goes through a proxy on the host: the VM holds no real API keys.
 
 ## Repositories and commits
 
-- Each repo must sit at the same path as on the host, under `~/Code` (that is how `git ship` finds it). Ask the user for the path before cloning if you don't know it.
+- Each repo must sit at the same path as on the host, under `~/Code` (that is how `vm ship` finds it). Ask the user for the path before cloning if you don't know it.
 - Commit on a branch, unsigned (signing is disabled here on purpose). Aim for one commit per PR.
 - The commit message is the PR: its title is the PR title, its body the PR description, so GitHub prefills both.
-- If a branch was already shipped, rebase onto the signed version before continuing: `git fetch origin && git rebase origin/<branch>`.
+- Once a branch is shipped, your repo gets the signed version as `host/<branch>` and what it was made from as `shipped/<branch>`. Rebase onto it before continuing: `git rebase --onto host/<branch> shipped/<branch>`.
 
 ## Tools
 

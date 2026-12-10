@@ -8,7 +8,7 @@ Each machine runs one profile: the shared modules (`modules/`) plus a profile on
 
 | Profile | What it is |
 |---|---|
-| `main` | My everyday Mac: dev tools, apps, herdr, commits signed with a YubiKey. Coding agents run in a sandboxed VM (`vm`), shipped with `git ship`. |
+| `main` | My everyday Mac: dev tools, apps, herdr, commits signed with a YubiKey. Coding agents run in a sandboxed VM (`vm`), shipped with `vm ship`. |
 | `server-agents` | An always-on machine for coding agents: commits signed with the machine's own SSH key. |
 | `server-apps` | An always-on machine serving apps, with no coding agents (placeholder). |
 
@@ -26,14 +26,15 @@ Run `./rebuild.sh` after editing any config. It uses the profile `bootstrap.sh` 
 
 ## VMs
 
-`bin/vm` makes sandboxed Linux VMs (coop on Lima) set up from these dotfiles: the same tools and shell as the Macs, through Home Manager (`modules/home/vm*.nix`). A profile (`vm/profiles/<profile>/`) sets a VM's purpose; `agent`, the default, is for coding agents: no sudo, no git or GitHub credentials, Paseo inside, and commits shipped from the Mac with `git ship`.
+`bin/vm` makes sandboxed Linux VMs (coop on Lima) set up from these dotfiles: the same tools and shell as the Macs, through Home Manager (`modules/home/vm*.nix`). A profile (`vm/profiles/<profile>/`) sets a VM's purpose; `agent`, the default, is for coding agents: no sudo, no git or GitHub credentials, Paseo inside, and commits shipped from the Mac with `vm ship`.
 
 ```sh
 vm create personal        # or: vm create work --profile agent --cpus 8 --memory 32768
 vm ssh                    # shell in the VM, in the directory matching this one
 scp file vm-personal:     # each VM has an SSH alias, vm-<name>
 vm update                 # push this Mac's dotfiles into the VM and reapply them
-git ship                  # from a repo under ~/Code: sign and push the agent's branch
+vm pull                   # from a repo under ~/Code: bring the agent's branch here to review and tweak
+vm ship                   # sign and push it (pulls first when not checked out)
 ```
 
 Run `vm` for every command. The VM name can be left out when there is only one.

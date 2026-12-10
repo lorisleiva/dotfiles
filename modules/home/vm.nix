@@ -36,7 +36,7 @@
     options = "--delete-older-than 14d";
   };
 
-  # The VM holds no signing key: commits are signed on the host by `git ship`.
+  # The VM holds no signing key: commits are signed on the host by `vm ship`.
   programs.git.settings.commit.gpgsign = lib.mkForce false;
 
   # `vm-switch` reapplies this config from ~/.dotfiles as it is (`vm update`
