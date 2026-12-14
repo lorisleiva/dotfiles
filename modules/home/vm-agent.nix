@@ -23,12 +23,24 @@ let
   # instructions aren't drowned out. CLAUDE.md, rules, memory and the
   # environment details (date, directory, OS) still load. "Claude (original
   # prompt)" keeps Claude Code's own, for comparison: drop it once unused.
+  # Both leave commits and PRs without Claude attribution, which the Macs set in
+  # ~/.claude/settings.json: coop rewrites that file here on each start.
+  claudeSettings = builtins.toJSON {
+    attribution = {
+      commit = "";
+      pr = "";
+      sessionUrl = false;
+    };
+  };
   claudeProviders = builtins.toJSON {
-    claude.options.extraArgs.system-prompt-file = "${home}/.config/claude-lean/system.md";
+    claude.options.extraArgs = {
+      system-prompt-file = "${home}/.config/claude-lean/system.md";
+      settings = claudeSettings;
+    };
     claude-original = {
       extends = "claude";
       label = "Claude (original prompt)";
-      options = { };
+      options.extraArgs.settings = claudeSettings;
     };
   };
 in
