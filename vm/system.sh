@@ -21,7 +21,7 @@ if ! grep -q "^PATH=\"$extra:" /etc/environment; then
 fi
 
 # zsh as the login shell (configured by Home Manager), and user services
-# (such as Paseo's) running from boot without anyone logged in.
+# running from boot without anyone logged in.
 sudo chsh -s /usr/bin/zsh "$USER"
 sudo loginctl enable-linger "$USER"
 

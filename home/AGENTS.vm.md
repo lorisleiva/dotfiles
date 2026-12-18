@@ -1,6 +1,6 @@
 # This machine: a sandboxed agent VM
 
-You are running inside a Linux VM made for coding agents (`vm create --profile agent`, from the dotfiles at `~/.dotfiles`). The user works from a host Mac and reaches you through Paseo or SSH.
+You are running inside a Linux VM made for coding agents (`vm create --profile agent`, from the dotfiles at `~/.dotfiles`). The user works from a host Mac and reaches you through Orca or SSH.
 
 ## What you can and cannot do
 

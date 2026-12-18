@@ -18,6 +18,7 @@
 
     taps = [
       "anomalyco/tap"
+      "stablyai/orca"
     ];
 
     # Command-line tools come from Nix (modules/home/base.nix) so the Macs and
@@ -31,7 +32,7 @@
     casks = [
       "claude-code@latest"
       "codex"
-      "paseo"
+      "stablyai/orca/orca" # full path: Homebrew's own `orca` is a Plotly tool
       "wezterm"
     ];
 

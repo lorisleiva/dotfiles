@@ -83,7 +83,7 @@
         };
     in
     {
-      # Sandbox for coding agents: no sudo, no credentials, Paseo inside.
+      # Sandbox for coding agents: no sudo, no credentials, driven over SSH.
       homeConfigurations.vm-agent = mkVm "agent";
 
       # My everyday Mac: the full set of apps and tools, YubiKey signing.

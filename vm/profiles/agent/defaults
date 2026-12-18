@@ -2,6 +2,3 @@
 CPUS=6
 MEMORY=16384 # MiB
 DISK=200     # GiB, allocated as used
-# Paseo daemon: the first free host port from here (6767 stays free for the
-# Paseo app's own daemon, which may not be running when the VM is created).
-PASEO_PORT_FROM=6768

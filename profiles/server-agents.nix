@@ -6,8 +6,8 @@
 # the public key to GitHub as a signing key only (an authentication key would
 # reach every repository of the account; git uses HTTPS with a narrow token).
 #
-# TODO when the machine arrives: Paseo daemon at login, outbound domain
-# allowlist, Xcode.
+# TODO when the machine arrives: Orca server at login (`orca serve service
+# install`), outbound domain allowlist, Xcode.
 { user, ... }:
 
 {

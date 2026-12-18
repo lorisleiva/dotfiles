@@ -32,7 +32,7 @@
 # credentials stay on the host through coop's proxy (`coop proxy setup`). No
 # sudo, no docker, and no Tailscale range except the hosts listed, one per
 # line, in ~/.config/vm/<name>.allow (kept out of this repo), resolved
-# here at creation. Paseo runs inside, on a host port picked at creation.
+# here at creation. The host's Orca app drives the agents over SSH.
 set -euo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -149,15 +149,6 @@ run_in() {
   { printf '%s' "$exports"; cat "$@"; } | ssh "$host" bash -ls
 }
 
-pick_port() {
-  local p="$1" taken
-  taken="$(cat "$VMS"/*/paseo-port 2>/dev/null || true)"
-  while lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1 || grep -qx "$p" <<<"$taken"; do
-    p=$((p + 1))
-  done
-  echo "$p"
-}
-
 create() {
   local name="" profile=agent cpus="" memory="" disk=""
   while [ $# -gt 0 ]; do
@@ -175,7 +166,7 @@ create() {
   [ -d "$pdir" ] || die "no profile $profile (in vm/profiles/)"
   [ ! -e "$dir" ] || die "$name already exists ($dir). Destroy it first."
 
-  local CPUS MEMORY DISK PASEO_PORT_FROM=""
+  local CPUS MEMORY DISK
   # shellcheck disable=SC1091
   . "$pdir/defaults"
   cpus="${cpus:-$CPUS}" memory="${memory:-$MEMORY}" disk="${disk:-$DISK}"
@@ -193,11 +184,6 @@ create() {
 
   mkdir -p "$dir"
   echo "$profile" > "$dir/profile"
-  local paseo_listen=""
-  if [ -n "$PASEO_PORT_FROM" ]; then
-    pick_port "$PASEO_PORT_FROM" > "$dir/paseo-port"
-    paseo_listen="127.0.0.1:$(cat "$dir/paseo-port")"
-  fi
 
   # coop's default image (Ubuntu + the agent CLIs): built once, reused while current.
   coop setup --yes
@@ -211,7 +197,7 @@ create() {
   local origin
   origin="$(git -C "$DOTFILES" remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#')"
   ssh "$host" "cd ~/Code/dotfiles && git merge --quiet --ff-only host && git remote add origin $(printf %q "$origin")"
-  run_in "$host" PROFILE="$profile" PASEO_LISTEN="$paseo_listen" -- "$DOTFILES/vm/user.sh"
+  run_in "$host" PROFILE="$profile" -- "$DOTFILES/vm/user.sh"
   [ ! -f "$pdir/provision.sh" ] || run_in "$host" ALLOW_IPS="$allow_ips" ALLOW_HOSTS="$allow_hosts" -- "$pdir/provision.sh"
 
   # Reboot once: proves everything comes back on its own, without sudo.
@@ -221,13 +207,12 @@ create() {
 
   echo
   echo "vm: $name is ready ($profile, $cpus CPUs, $memory MiB, $disk GiB)."
-  [ -z "$paseo_listen" ] || echo "  Paseo app: add a direct host at $paseo_listen"
-  echo "  SSH:       ssh vm-$name (also for scp, rsync and git)"
+  echo "  SSH:       ssh vm-$name (also for scp, rsync and git, and as an SSH host in Orca)"
   echo "  Repos:     clone them in the VM at the same path as on this Mac (vm pull and vm ship rely on it)"
 }
 
 start() {
-  coop start "$1" # Lima forwards the VM's localhost ports (Paseo) itself
+  coop start "$1"
   coop ssh-config "$1"
   alias_write "$1"
 }
@@ -545,9 +530,8 @@ list() {
   local n running
   running="$(coop list --json | jq -r '.[] | select(.state == "running") | .name')"
   for n in $(names); do
-    printf '%-16s %-10s %-8s %s\n' "$n" "$(cat "$VMS/$n/profile")" \
-      "$(grep -qx "$n" <<<"$running" && echo running || echo stopped)" \
-      "$([ -f "$VMS/$n/paseo-port" ] && echo "paseo 127.0.0.1:$(cat "$VMS/$n/paseo-port")")"
+    printf '%-16s %-10s %s\n' "$n" "$(cat "$VMS/$n/profile")" \
+      "$(grep -qx "$n" <<<"$running" && echo running || echo stopped)"
   done
   if [ -d "$HOME/.agent-vm" ] && [ -n "$(ls -A "$HOME/.agent-vm")" ]; then
     echo "Made by the old agent-vm (remove with: coop destroy <name> && rm -rf ~/.agent-vm/<name>):"
