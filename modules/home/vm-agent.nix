@@ -5,6 +5,7 @@
   config,
   lib,
   pkgs,
+  pkgs-unstable,
   ...
 }:
 
@@ -18,13 +19,13 @@ let
   npmPrefix = "${home}/.local";
   nodeBin = "${config.home.sessionVariables.FNM_DIR}/aliases/default/bin";
 
-  # Paseo's Claude provider runs Claude Code with its long built-in system
-  # prompt replaced by a short one adapted from OpenCode's, so the user's
-  # instructions aren't drowned out. CLAUDE.md, rules, memory and the
-  # environment details (date, directory, OS) still load. "Claude (original
-  # prompt)" keeps Claude Code's own, for comparison: drop it once unused.
-  # Both leave commits and PRs without Claude attribution, which the Macs set in
-  # ~/.claude/settings.json: coop rewrites that file here on each start.
+  # Claude Code runs with its long built-in system prompt replaced by a short
+  # one adapted from OpenCode's, so the user's instructions aren't drowned out.
+  # CLAUDE.md, rules, memory and the environment details (date, directory, OS)
+  # still load. Commits and PRs get no Claude attribution, which the Macs set
+  # in ~/.claude/settings.json: coop rewrites that file here on each start.
+  # Paseo passes both as provider flags; "Claude (original prompt)" keeps
+  # Claude Code's own, for comparison: drop it once unused.
   claudeSettings = builtins.toJSON {
     attribution = {
       commit = "";
@@ -43,6 +44,18 @@ let
       options.extraArgs.settings = claudeSettings;
     };
   };
+
+  # `claude` with the same two flags, for front ends that take a binary path:
+  # OpenCode (OPENCODE_CLAUDE_PATH, below) and Orca (Settings → Agents → Claude,
+  # set by hand to ~/.nix-profile/bin/claude-lean). It also exports coop's proxy
+  # address and stand-in token from ~/.claude/settings.json, because OpenCode
+  # starts claude with every settings file ignored (`--setting-sources=`).
+  claudeLean = pkgs.writeShellScriptBin "claude-lean" ''
+    set -eu
+    proxy="$(${pkgs.jq}/bin/jq -r '.env // {} | to_entries[] | select(.key | startswith("ANTHROPIC_")) | "export \(.key)=\(.value | @sh)"' "$HOME/.claude/settings.json")"
+    eval "$proxy"
+    exec "$HOME/.local/bin/claude" --system-prompt-file ${home}/.config/claude-lean/system.md --settings '${claudeSettings}' "$@"
+  '';
 in
 
 {
@@ -50,7 +63,13 @@ in
   home.sessionVariables = {
     ENABLE_CLAUDEAI_MCP_SERVERS = "false";
     NPM_CONFIG_PREFIX = npmPrefix;
+    OPENCODE_CLAUDE_PATH = "${home}/.nix-profile/bin/claude-lean";
   };
+
+  home.packages = [
+    claudeLean
+    pkgs-unstable.opencode
+  ];
 
   # How this VM works, for every agent. coop copies the host's CLAUDE.md and
   # commands/ into ~/.claude on each start, so this goes in rules/ instead.
@@ -62,7 +81,7 @@ in
   home.file.".codex/AGENTS.override.md".text =
     builtins.readFile ../../home/AGENTS.md + "\n" + builtins.readFile ../../home/AGENTS.vm.md;
 
-  # The lean prompt, for the Paseo providers written below.
+  # The lean prompt, for claude-lean and the Paseo providers written below.
   home.file.".config/claude-lean/system.md".source = ../../home/claude-lean.md;
 
   # Paseo daemon, as a user service (lingering, so it runs from boot). The
@@ -88,6 +107,15 @@ in
       '(.agents.providers // {}) + $ours | del(.["claude-lean"])' ${home}/.paseo/config.json)"
     run env PATH=${nodeBin}:$PATH ${npmPrefix}/bin/paseo daemon config set \
       agents.providers "$providers" --home ${home}/.paseo >/dev/null
+  '';
+
+  # OpenCode uses Claude through claude-lean. Its Claude Agent provider is a
+  # one-off login, with no secret stored (it just runs claude).
+  home.activation.opencode = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    opencode=${pkgs-unstable.opencode}/bin/opencode
+    if ! $opencode auth list --standalone 2>/dev/null | grep -q 'Claude Agent'; then
+      run $opencode auth login claude-agent --standalone </dev/null >/dev/null
+    fi
   '';
 
   systemd.user.services.paseo = {
