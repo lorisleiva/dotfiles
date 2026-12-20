@@ -15,6 +15,7 @@
         name = "trailofbits/coop";
         clone_target = "https://github.com/trailofbits/coop";
       }
+      "stablyai/orca"
     ];
 
     brews = [
@@ -61,6 +62,8 @@
       "visual-studio-code"
       "vlc"
       "whatsapp"
+      # Drives the coding agents running in VMs (no agent CLIs on this Mac).
+      "stablyai/orca/orca" # full path: Homebrew's own `orca` is a Plotly tool
     ];
   };
 

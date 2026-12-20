@@ -27,6 +27,16 @@
 {
   imports = [ ../modules/server.nix ];
 
+  # The coding agents, and Orca to serve them to the other machines.
+  homebrew = {
+    taps = [ "stablyai/orca" ];
+    casks = [
+      "claude-code@latest"
+      "codex"
+      "stablyai/orca/orca" # full path: Homebrew's own `orca` is a Plotly tool
+    ];
+  };
+
   home-manager.users.${user}.home.sessionVariables.EDITOR = "nvim";
 
   home-manager.users.${agentUser} = {

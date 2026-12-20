@@ -16,23 +16,15 @@
       cleanup = "zap";
     };
 
-    taps = [
-      "anomalyco/tap"
-      "stablyai/orca"
-    ];
-
     # Command-line tools come from Nix (modules/home/base.nix) so the Macs and
     # the agent VMs share them; Homebrew keeps what Nix can't or shouldn't own.
     brews = [
       "xcodegen"
-      # tapped formulae (full paths)
-      "anomalyco/tap/opencode"
     ];
 
+    # Coding agents and Orca only go where agents run or are driven from (see
+    # the profiles), so a machine like the apps server has none.
     casks = [
-      "claude-code@latest"
-      "codex"
-      "stablyai/orca/orca" # full path: Homebrew's own `orca` is a Plotly tool
       "wezterm"
     ];
 
