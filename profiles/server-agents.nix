@@ -40,6 +40,11 @@
   home-manager.users.${user}.home.sessionVariables.EDITOR = "nvim";
 
   home-manager.users.${agentUser} = {
+    imports = [ ../modules/home/agents.nix ];
+    # Homebrew's Claude Code (above). It signs in with the personal account
+    # once, as the agents account: no proxy here, unlike the VMs.
+    agents.claude = "/opt/homebrew/bin/claude";
+
     home.sessionVariables.EDITOR = "nvim";
     programs.git.includes = [ { path = "~/.config/git/identity"; } ];
   };
