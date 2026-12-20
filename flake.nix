@@ -32,12 +32,19 @@
         };
 
       # One machine setup: the shared modules plus a profile on top.
-      # `user` is the macOS account the setup is for; bootstrap.sh checks it.
+      # `user` is the macOS account the setup is for (an admin: it owns Homebrew
+      # and runs rebuild.sh); bootstrap.sh checks it. `agentUser`, if set, is a
+      # standard account on the same Mac for coding agents: same shell and
+      # tools, no admin rights, its own dotfiles clone.
       mkHost =
-        { user, profile }:
+        {
+          user,
+          agentUser ? null,
+          profile,
+        }:
         nix-darwin.lib.darwinSystem {
           specialArgs = {
-            inherit user;
+            inherit user agentUser;
             pkgs-unstable = unstableFor "aarch64-darwin";
           };
           modules = [
@@ -52,10 +59,18 @@
                 inherit user;
                 pkgs-unstable = unstableFor "aarch64-darwin";
               };
-              home-manager.users.${user}.imports = [
-                ./modules/home/base.nix
-                ./modules/home/darwin.nix
-              ];
+              home-manager.users = {
+                ${user}.imports = [
+                  ./modules/home/base.nix
+                  ./modules/home/darwin.nix
+                ];
+              }
+              // nixpkgs.lib.optionalAttrs (agentUser != null) {
+                ${agentUser}.imports = [
+                  ./modules/home/base.nix
+                  ./modules/home/darwin.nix
+                ];
+              };
               home-manager.backupFileExtension = "backup";
             }
             profile
@@ -92,9 +107,10 @@
         profile = ./profiles/main.nix;
       };
 
-      # Always-on machine for personal coding agents, signing with its own key.
+      # Always-on machine for personal coding agents, run by a standard account.
       darwinConfigurations.server-agents = mkHost {
         user = "loris";
+        agentUser = "agents";
         profile = ./profiles/server-agents.nix;
       };
 

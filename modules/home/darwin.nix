@@ -3,7 +3,6 @@
 {
   config,
   pkgs-unstable,
-  user,
   ...
 }:
 
@@ -13,8 +12,6 @@ let
 in
 
 {
-  home.homeDirectory = "/Users/${user}";
-
   # Copied to ~/Library/Fonts/HomeManager. Installed during the first switch,
   # it only shows up in apps after logging out and back in.
   home.packages = [ pkgs-unstable.fira-code ]; # the WezTerm font

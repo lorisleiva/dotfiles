@@ -9,7 +9,6 @@
   lib,
   pkgs,
   pkgs-unstable,
-  user,
   ...
 }:
 
@@ -35,7 +34,6 @@ in
   # under newer Nix. Disabling removes the warning and speeds up rebuilds.
   manual.manpages.enable = false;
 
-  home.username = user;
   home.stateVersion = "24.11";
   home.packages = with pkgs-unstable; [
     ack

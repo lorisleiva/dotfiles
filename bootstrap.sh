@@ -41,6 +41,32 @@ ln -sfn "$DIR" ~/.dotfiles
 mkdir -p "$(dirname "$PROFILE_FILE")"
 echo "$PROFILE" > "$PROFILE_FILE"
 
+echo "==> Step 3b: the agents account, if this profile has one"
+# Any Home Manager user besides the admin is the profile's agents account. It
+# must exist already as a Standard (non-admin) user, made in System Settings
+# → Users & Groups; it gets its own clone of this repo, which only shapes
+# its own environment (root only ever applies the admin's clone).
+AGENT_USERS="$(nix eval --json "path:$DIR#darwinConfigurations.$PROFILE.config.home-manager.users" \
+  --apply "u: builtins.filter (n: n != \"$PROFILE_USER\") (builtins.attrNames u)" | tr -d '[]"' | tr ',' ' ')"
+for AGENT in $AGENT_USERS; do
+  if ! id "$AGENT" >/dev/null 2>&1; then
+    echo "    Create the \"$AGENT\" account first: System Settings → Users & Groups → Add User, type Standard."
+    exit 1
+  fi
+  if dseditgroup -o checkmember -m "$AGENT" admin >/dev/null 2>&1; then
+    echo "    \"$AGENT\" is an administrator: make it a Standard user (System Settings → Users & Groups)."
+    exit 1
+  fi
+  AGENT_HOME="$(dscl . -read "/Users/$AGENT" NFSHomeDirectory | awk '{ print $2 }')"
+  if [ ! -d "$AGENT_HOME/Code/dotfiles/.git" ]; then
+    ORIGIN="$(git -C "$DIR" remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#')"
+    sudo -u "$AGENT" mkdir -p "$AGENT_HOME/Code"
+    sudo -u "$AGENT" git clone --quiet "$ORIGIN" "$AGENT_HOME/Code/dotfiles"
+  fi
+  sudo -u "$AGENT" ln -sfn "$AGENT_HOME/Code/dotfiles" "$AGENT_HOME/.dotfiles"
+  echo "    $AGENT: standard account, own clone at $AGENT_HOME/Code/dotfiles"
+done
+
 echo "==> Step 4: first darwin-rebuild switch"
 NIX_BIN="$(command -v nix)"
 sudo "$NIX_BIN" run github:nix-darwin/nix-darwin/nix-darwin-26.05#darwin-rebuild -- \

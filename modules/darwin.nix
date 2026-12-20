@@ -1,5 +1,10 @@
 # System settings shared by every machine.
-{ user, ... }:
+{
+  lib,
+  user,
+  agentUser,
+  ...
+}:
 
 {
   # Determinate already manages the Nix daemon, so nix-darwin shouldn't.
@@ -8,8 +13,11 @@
   nixpkgs.hostPlatform = "aarch64-darwin";
 
   system.primaryUser = user;
-  users.users.${user} = {
-    home = "/Users/${user}";
+  users.users = {
+    ${user}.home = "/Users/${user}";
+  }
+  // lib.optionalAttrs (agentUser != null) {
+    ${agentUser}.home = "/Users/${agentUser}";
   };
 
   system.stateVersion = 6;
