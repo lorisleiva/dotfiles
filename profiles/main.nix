@@ -9,6 +9,18 @@
     ../modules/yubikey.nix
   ];
 
+  # This Mac shares its network with other devices (and leaves home), where
+  # the home firewall can't protect it: only signed software may accept
+  # incoming connections, and it doesn't answer probes. Outgoing traffic is
+  # unaffected. All are set, so a change made by hand doesn't stick.
+  networking.applicationFirewall = {
+    enable = true;
+    enableStealthMode = true;
+    allowSigned = true; # built-in software (AirPlay, sharing services)
+    allowSignedApp = true; # downloaded signed apps (Orca, Tailscale)
+    blockAllIncoming = false;
+  };
+
   homebrew = {
     taps = [
       {
