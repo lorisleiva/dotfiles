@@ -9,7 +9,7 @@ Each machine runs one profile: the shared modules (`modules/`) plus a profile on
 | Profile | What it is |
 |---|---|
 | `main` | My everyday Mac: dev tools, apps, herdr, commits signed with a YubiKey. Coding agents run in a sandboxed VM, shipped with `ai ship`. |
-| `server-agents` | An always-on machine for coding agents, run by a standard account: they push as a GitHub machine account, and only commits signed by me are applied. |
+| `server-agents` | An always-on machine for coding agents, run by a standard account: they push unsigned commits with a token limited to chosen repos, and only commits signed by me are applied. |
 | `server-apps` | An always-on machine serving apps, with no coding agents (placeholder). |
 
 To use these on your own machine, change the account names in `flake.nix` (or add a profile of your own).

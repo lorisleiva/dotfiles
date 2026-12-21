@@ -5,10 +5,16 @@
 # dotfiles declare, and its own dotfiles clone, whose changes only reach the
 # admin's once reviewed and signed.
 #
-# The agents commit as a separate GitHub machine account, invited only to the
-# repositories they may push to, with a signing-only key on this machine. Who
-# that is stays out of this public repo: in the agents account, write
-# ~/.config/git/identity once, e.g.
+# The agents commit as the admin's GitHub account, unsigned, which sets their
+# commits apart from the admin's signed ones (GitHub's vigilant mode marks
+# them Unverified); rebuild.sh never applies them unless the admin signs on
+# top. They push over HTTPS with a fine-grained token limited to the chosen
+# repositories (contents and pull requests, no workflows), saved once in the
+# agents account with `gh auth login`.
+#
+# To commit as a separate GitHub machine account instead, write its identity
+# once in the agents account's ~/.config/git/identity (kept out of this public
+# repo), which overrides the above, e.g.
 #
 #   [user]
 #     name = <machine account's name>
@@ -16,10 +22,11 @@
 #     signingkey = ~/.ssh/id_ed25519.pub
 #   [gpg]
 #     format = ssh
+#   [commit]
+#     gpgsign = true
 #
-# after `ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519`, with the public key added
-# to the machine account as a signing key only. Until then commits fail, since
-# signing is on everywhere.
+# with that public key added to the machine account as a signing key only, and
+# `gh auth login` with a token of that account instead.
 #
 # Orca serves the agents to the other machines once the agents account is
 # logged in to the desktop: after a restart, unlock FileVault over SSH, then
@@ -33,6 +40,7 @@
 # TODO: outbound domain allowlist, Xcode.
 {
   config,
+  lib,
   user,
   agentUser,
   ...
@@ -66,6 +74,9 @@
     agents.claude = "/opt/homebrew/bin/claude";
 
     home.sessionVariables.EDITOR = "nvim";
+    # Unsigned by default (signing is on everywhere else); the optional local
+    # identity, included last, can switch to a machine account (see above).
+    programs.git.settings.commit.gpgsign = lib.mkForce false;
     programs.git.includes = [ { path = "~/.config/git/identity"; } ];
     # Homebrew's completions belong to the admin, which zsh would otherwise
     # distrust here and ask about in every new shell.
