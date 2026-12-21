@@ -21,8 +21,19 @@
 # to the machine account as a signing key only. Until then commits fail, since
 # signing is on everywhere.
 #
-# TODO: Orca server at boot, outbound domain allowlist, Xcode.
-{ user, agentUser, ... }:
+# Orca serves the agents to the other machines once the agents account is
+# logged in to the desktop: after a restart, unlock FileVault over SSH, then
+# log in as that account over Screen Sharing (which also unlocks the
+# Keychain holding Claude's sign-in). Pair a client once, as the agents
+# account: `orca pair --address <this machine's Tailscale address>`.
+#
+# TODO: outbound domain allowlist, Xcode.
+{
+  config,
+  user,
+  agentUser,
+  ...
+}:
 
 {
   imports = [ ../modules/server.nix ];
@@ -47,5 +58,34 @@
 
     home.sessionVariables.EDITOR = "nvim";
     programs.git.includes = [ { path = "~/.config/git/identity"; } ];
+
+    # What `orca serve service install` would write, declared instead: Orca's
+    # server at login, restarted by its supervisor (which also waits out app
+    # updates), telemetry off. Clients pair separately (see above).
+    launchd.agents.orca-server = {
+      enable = true;
+      config = {
+        ProgramArguments = [
+          "/Applications/Orca.app/Contents/Resources/bin/orca"
+          "serve"
+          "--supervise"
+          "--no-pairing"
+          "--port"
+          "6768"
+        ];
+        EnvironmentVariables = {
+          ORCA_TELEMETRY_DISABLED = "1";
+          DO_NOT_TRACK = "1";
+          # Where claude-lean, opencode and the Homebrew agents are.
+          PATH = "${
+            config.home-manager.users.${agentUser}.home.profileDirectory
+          }/bin:/run/current-system/sw/bin:/opt/homebrew/bin:/usr/bin:/bin";
+        };
+        RunAtLoad = true;
+        KeepAlive = true;
+        StandardOutPath = "/Users/${agentUser}/Library/Logs/orca-server.log";
+        StandardErrorPath = "/Users/${agentUser}/Library/Logs/orca-server.log";
+      };
+    };
   };
 }
