@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Takes a fresh Mac from nothing to a built nix-darwin config.
 # Usage: ./bootstrap.sh <profile>   (a darwinConfigurations name in flake.nix: main, server-agents, server-apps)
-# Run this once. After it finishes, use ./rebuild.sh for every later change.
+# Run this once, in Terminal on the Mac itself. After it finishes, use
+# ./rebuild.sh for every later change.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -20,6 +21,10 @@ trap 'echo; echo "bootstrap: failed. Fix the cause above, then rerun ./bootstrap
 echo "==> Step 1: Determinate Nix"
 if command -v nix >/dev/null 2>&1; then
   echo "    nix already installed, skipping"
+elif [ -n "${SSH_CONNECTION:-}" ]; then
+  # Over SSH, macOS stops the installer writing /etc/fstab, half way through.
+  echo "    Nix can't be installed over SSH: run this in Terminal on the Mac itself."
+  exit 1
 else
   curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix \
     | sh -s -- install --no-confirm
@@ -60,10 +65,11 @@ for AGENT in $AGENT_USERS; do
   AGENT_HOME="$(dscl . -read "/Users/$AGENT" NFSHomeDirectory | awk '{ print $2 }')"
   if [ ! -d "$AGENT_HOME/Code/dotfiles/.git" ]; then
     ORIGIN="$(git -C "$DIR" remote get-url origin | sed -E 's#^git@github.com:#https://github.com/#')"
-    sudo -u "$AGENT" mkdir -p "$AGENT_HOME/Code"
-    sudo -u "$AGENT" git clone --quiet "$ORIGIN" "$AGENT_HOME/Code/dotfiles"
+    sudo -H -u "$AGENT" mkdir -p "$AGENT_HOME/Code"
+    # From /, with its own home: the admin's home is closed to that account.
+    sudo -H -u "$AGENT" git -C / clone --quiet "$ORIGIN" "$AGENT_HOME/Code/dotfiles"
   fi
-  sudo -u "$AGENT" ln -sfn "$AGENT_HOME/Code/dotfiles" "$AGENT_HOME/.dotfiles"
+  sudo -H -u "$AGENT" ln -sfn "$AGENT_HOME/Code/dotfiles" "$AGENT_HOME/.dotfiles"
   echo "    $AGENT: standard account, own clone at $AGENT_HOME/Code/dotfiles"
 done
 

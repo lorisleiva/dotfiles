@@ -1,4 +1,5 @@
-# An always-on server: reachable over Tailscale from boot, never sleeps.
+# An always-on server: reachable over Tailscale from boot, SSH with keys only,
+# never sleeps.
 { ... }:
 
 {
@@ -8,6 +9,18 @@
   # app only connects once a user is logged in, and with FileVault on there is
   # no automatic login). Join once with `sudo tailscale up --auth-key=…`.
   services.tailscale.enable = true;
+
+  # Remote Login on, keys only: add each account's keys to its
+  # ~/.ssh/authorized_keys before the first rebuild. Unlocking FileVault over
+  # SSH after a restart still takes the password: it happens before macOS
+  # (and this config) has started.
+  services.openssh = {
+    enable = true;
+    extraConfig = ''
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+    '';
+  };
 
   # tailscaled logs nowhere by default: keep its output, so a stall can be
   # diagnosed. Once (Nov 2026) it stayed "Connected" to the control server

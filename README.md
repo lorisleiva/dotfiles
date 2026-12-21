@@ -18,7 +18,7 @@ To use these on your own machine, change the account names in `flake.nix` (or ad
 
 1. Git clone to `~/Code/dotfiles`
 2. Make sure the config fits your needs (`flake.nix`, `modules/`, `profiles/`)
-3. Run `./bootstrap.sh <profile>`, e.g. `./bootstrap.sh main`
+3. Run `./bootstrap.sh <profile>` in Terminal on the Mac itself (Nix can't be installed over SSH), e.g. `./bootstrap.sh main`
 
 ## Everyday changes
 
