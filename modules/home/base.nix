@@ -61,6 +61,7 @@ in
     prettyping
     python3
     redis
+    ripgrep # Neovim's text search (Snacks picker)
     rustup
     sqlite
     tldr
