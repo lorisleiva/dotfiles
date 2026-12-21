@@ -64,6 +64,9 @@
 
     home.sessionVariables.EDITOR = "nvim";
     programs.git.includes = [ { path = "~/.config/git/identity"; } ];
+    # Homebrew's completions belong to the admin, which zsh would otherwise
+    # distrust here and ask about in every new shell.
+    programs.zsh.oh-my-zsh.extraConfig = "ZSH_DISABLE_COMPFIX=true";
 
     # What `orca serve service install` would write, declared instead: Orca's
     # server at login, restarted by its supervisor (which also waits out app

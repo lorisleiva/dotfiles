@@ -20,6 +20,9 @@
     ${agentUser}.home = "/Users/${agentUser}";
   };
 
+  # Completion is set up once, by each account's oh-my-zsh, not here as well.
+  programs.zsh.enableGlobalCompInit = false;
+
   system.stateVersion = 6;
   system.defaults = {
     NSGlobalDomain = {
