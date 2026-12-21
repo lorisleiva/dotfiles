@@ -240,8 +240,11 @@ create() {
   echo "  Repos:     ai push from a repo here, or clone it in the VM at the same path as on this Mac"
 }
 
+# Start the VM unless it's running, then (re)write its SSH alias: also how a
+# running VM's alias is refreshed, e.g. after this script moved.
 start() {
-  coop start "$1"
+  coop list --json | jq -e --arg n "$1" '.[] | select(.name == $n and .state == "running")' >/dev/null ||
+    coop start "$1"
   coop ssh-config "$1"
   alias_write "$1"
 }
