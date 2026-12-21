@@ -1,7 +1,7 @@
 # Runs once in every new VM, as its user, after system.sh and after `vm
 # create` pushed this Mac's dotfiles to ~/Code/dotfiles. Expects PROFILE.
 # Installs Nix and applies Home Manager config
-# vm-$PROFILE; later changes go through `vm update` (or `vm-switch` inside).
+# vm-$PROFILE; later changes go through `ai update` (or `vm-switch` inside).
 set -euo pipefail
 
 curl -fsSL --retry 3 https://nixos.org/nix/install | sh -s -- --no-daemon --no-modify-profile

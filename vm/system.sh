@@ -1,5 +1,5 @@
 # Runs once in every new VM, as its user while it still has sudo (piped over
-# SSH by `vm create`). Root-only groundwork: Nix, the shell, the hostname.
+# SSH by `ai create`). Root-only groundwork: Nix, the shell, the hostname.
 set -euo pipefail
 
 sudo apt-get update -qq
@@ -8,7 +8,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl git xz-utils zsh
 # Single-user Nix: /nix belongs to the user, so no root daemon is needed.
 sudo install -d -o "$USER" -g "$USER" /nix
 
-# Non-interactive SSH sessions (`ssh vm cmd`, as `vm update` and `vm ship`
+# Non-interactive SSH sessions (`ssh vm cmd`, as `ai update` and `ai ship`
 # use) take PATH from /etc/environment, which coop already writes. Put Nix's
 # profile and fnm's default Node in it (pam_env expands nothing: literal paths).
 extra="$HOME/.nix-profile/bin:$HOME/.local/share/fnm/aliases/default/bin"

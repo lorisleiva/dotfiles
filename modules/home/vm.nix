@@ -1,4 +1,4 @@
-# Home Manager config shared by every VM made with `vm create` (bin/vm), on
+# Home Manager config shared by every VM made with `ai create` (bin/ai), on
 # top of base.nix. Nix is a single-user install owned by the VM's user (no
 # root daemon), applied from the VM's own clone at ~/Code/dotfiles (~/.dotfiles).
 {
@@ -37,10 +37,10 @@
     options = "--delete-older-than 14d";
   };
 
-  # The VM holds no signing key: commits are signed on the host by `vm ship`.
+  # The VM holds no signing key: commits are signed on the host by `ai ship`.
   programs.git.settings.commit.gpgsign = lib.mkForce false;
 
-  # `vm-switch` reapplies this config from ~/.dotfiles as it is (`vm update`
+  # `vm-switch` reapplies this config from ~/.dotfiles as it is (`ai update`
   # on the host pushes its dotfiles first, then runs it). The profile is
   # recorded at creation.
   programs.home-manager.enable = true;

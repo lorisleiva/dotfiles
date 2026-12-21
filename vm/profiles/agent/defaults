@@ -1,4 +1,4 @@
-# Sizes for `vm create --profile agent` (each can be overridden by a flag).
+# Sizes for `ai create --profile agent` (each can be overridden by a flag).
 CPUS=6
 MEMORY=16384 # MiB
 DISK=200     # GiB, allocated as used

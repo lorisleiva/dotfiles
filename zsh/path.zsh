@@ -24,7 +24,7 @@ export PATH="$HOME/go/bin:$PATH"
 # Solana
 export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 
-# Dotfiles scripts (vm, ...)
+# Dotfiles scripts (ai, ...)
 export PATH="${DOTFILES:-$HOME/.dotfiles}/bin:$PATH"
 
 # Local bin directories

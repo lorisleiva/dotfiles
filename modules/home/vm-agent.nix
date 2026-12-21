@@ -1,4 +1,4 @@
-# VM profile `agent` (`vm create <name> --profile agent`): a sandbox for coding
+# VM profile `agent` (`ai create <name> --profile agent`): a sandbox for coding
 # agents, driven from the host's Orca app over SSH. Hardening (no sudo, tailnet
 # blocked) is done once at creation by vm/profiles/agent/provision.sh.
 { config, ... }:

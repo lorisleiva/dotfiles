@@ -1,23 +1,29 @@
 #!/usr/bin/env bash
-# Sandboxed Linux VMs on this Mac, built on coop (Lima) and set up from these
-# dotfiles, so a VM gets the same tools and shell as the Macs.
+# The machines coding agents work on, from this Mac: sandboxed Linux VMs built
+# on coop (Lima) and set up from these dotfiles (same tools and shell as the
+# Macs), and other machines reached over SSH, such as an agents Mac.
 #
 # Usage:
-#   vm create <name> [--profile agent] [--cpus N] [--memory MiB] [--disk GiB]
-#   vm update [name]    push this Mac's dotfiles into the VM and reapply them
-#   vm start [name]     start it again after a stop or a reboot
-#   vm stop [name]
-#   vm check [name]     verify its setup (tools, hardening, services)
-#   vm ssh [name]       shell in the VM, in the directory matching this one
-#   vm code [name]      VS Code on the VM, in the directory matching this one
-#   vm destroy [name]   delete it and everything in it
-#   vm list
-#   vm pull [branch] [--vm name]  from a repo under ~/Code: bring the agent's
-#                       branch to this Mac, to review and tweak
-#   vm ship [branch] [--vm name]  sign and push it, amending uncommitted changes
-#                       into its last commit (pulls first when not checked out)
+#   ai push [branch] [-t target]  from a repo under ~/Code: hand this Mac's branch
+#                       to the agent (the first time, creates the repo there)
+#   ai pull [branch] [-t target]  bring the agent's branch to this Mac, to review
+#                       and tweak
+#   ai ship [branch] [-t target]  sign and push it to GitHub, amending uncommitted
+#                       changes into its last commit (pulls first when needed)
+#   ai ssh [-t target]  shell there, in the directory matching this one
+#   ai list
+#   ai create <name> [--profile agent] [--cpus N] [--memory MiB] [--disk GiB]
+#   ai update [-t vm]   push this Mac's dotfiles into a VM and reapply them
+#   ai start [-t vm]    start a VM again after a stop or a reboot
+#   ai stop [-t vm]
+#   ai check [-t vm]    verify a VM's setup (tools, hardening, services)
+#   ai code [-t vm]     VS Code on a VM, in the directory matching this one
+#   ai destroy -t vm    delete a VM and everything in it
 #
-# [name] can be left out when there is exactly one VM. Each VM has an SSH
+# Targets are every VM, plus the SSH machines listed in ~/.config/ai/targets
+# (kept out of this repo), one `<name> <ssh alias>` per line, the alias logging
+# in as the account the agents use. A `default <name>` line picks the target
+# when -t is left out; without one, the only target is used. Each VM has an SSH
 # alias, vm-<name>, for ssh, scp, rsync and git.
 #
 # A profile (vm/profiles/<profile>/) is a VM's purpose: its default sizes, a
@@ -25,10 +31,10 @@
 # sudo, for profiles that remove it), checks, and a Home Manager config
 # (modules/home/vm-<profile>.nix). Every VM first gets vm/system.sh, then Nix
 # and its Home Manager config (vm/user.sh), from this Mac's dotfiles checkout
-# pushed to ~/Code/dotfiles in the VM; `vm update` pushes it again.
+# pushed to ~/Code/dotfiles in the VM; `ai update` pushes it again.
 #
 # Profile `agent` (the default): coding agents with no git or GitHub
-# credentials, committing unsigned for `vm ship` to re-sign and push; model
+# credentials, committing unsigned for `ai ship` to re-sign and push; model
 # credentials stay on the host through coop's proxy (`coop proxy setup`). No
 # sudo, no docker, and no Tailscale range except the hosts listed, one per
 # line, in ~/.config/vm/<name>.allow (kept out of this repo), resolved
@@ -37,10 +43,11 @@ set -euo pipefail
 
 DOTFILES="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 VMS="$HOME/.vm" # one directory per VM; coop names the instance after it
+TARGETS="$HOME/.config/ai/targets"
 SSH_CONFIG="$HOME/.ssh/config"
 
-usage() { sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
-die() { echo "vm: $*" >&2; exit 1; }
+usage() { sed -n '6,28p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+die() { echo "ai: $*" >&2; exit 1; }
 
 names() {
   local f
@@ -49,31 +56,53 @@ names() {
   done
 }
 
-# The VM a command acts on: the one named, else the only one.
-resolve() {
-  if [ -n "${1:-}" ]; then
-    [ -f "$VMS/$1/profile" ] || die "no VM named $1 (see: vm list)"
-    echo "$1"
-    return
-  fi
-  local all
-  all="$(names)"
-  case "$(printf '%s' "$all" | grep -c .)" in
-    1) echo "$all" ;;
-    0) die "no VMs yet: vm create <name>" ;;
-    *) die "several VMs, name one: $(echo $all)" ;;
-  esac
+# The SSH machines in ~/.config/ai/targets, and the alias of one of them.
+ssh_targets() {
+  [ ! -f "$TARGETS" ] || awk '$1 !~ /^#/ && NF >= 2 && $1 != "default" { print $1 }' "$TARGETS"
+}
+ssh_alias() {
+  [ ! -f "$TARGETS" ] || awk -v n="$1" '$1 == n && NF >= 2 { print $2; exit }' "$TARGETS"
 }
 
-# The directory in the VM matching the current one (same path relative to
-# home), or the VM's home with a notice when the VM has no such directory.
+# resolve [name]: the target a command acts on, the one named, else the
+# default, else the only one. Sets TARGET, KIND (vm or ssh) and HOST (its
+# SSH alias).
+resolve() {
+  local name="${1:-}" all
+  if [ -z "$name" ] && [ -f "$TARGETS" ]; then
+    name="$(awk '$1 == "default" { print $2; exit }' "$TARGETS")"
+  fi
+  if [ -z "$name" ]; then
+    all="$(names; ssh_targets)"
+    case "$(printf '%s' "$all" | grep -c .)" in
+      1) name="$all" ;;
+      0) die "no targets yet: ai create <name>, or list an SSH machine in $TARGETS" ;;
+      *) die "several targets, pick one with -t: $(echo $all)" ;;
+    esac
+  fi
+  TARGET="$name"
+  if [ -f "$VMS/$name/profile" ]; then
+    KIND=vm HOST="vm-$name"
+  elif HOST="$(ssh_alias "$name")" && [ -n "$HOST" ]; then
+    KIND=ssh
+  else
+    die "no target named $name (see: ai list)"
+  fi
+}
+
+vm_only() {
+  [ "$KIND" = vm ] || die "$1 is for VMs; $TARGET is an SSH machine"
+}
+
+# The directory on the target matching the current one (same path relative
+# to home), or the target's home with a notice when it has no such directory.
 guest_dir() {
   local host="$1" rel="" home dir
   case "$PWD/" in "$HOME/"*) rel="${PWD#"$HOME"}" rel="${rel#/}" ;; esac
-  home="$(ssh "$host" 'printf %s "$HOME"')" || die "cannot reach $host (is the VM running? vm start)"
+  home="$(ssh "$host" 'printf %s "$HOME"')" || die "cannot reach $host (a stopped VM? ai start)"
   dir="$home${rel:+/$rel}"
   if ! ssh "$host" test -d "$(printf %q "$dir")"; then
-    echo "vm: ~/$rel is not in the VM, opening ~ instead" >&2
+    echo "ai: ~/$rel is not on $TARGET, opening ~ instead" >&2
     dir="$home"
   fi
   echo "$dir"
@@ -82,7 +111,7 @@ guest_dir() {
 # The `vm-<name>` SSH alias, a block in ~/.ssh/config next to coop's own
 # `coop-<name>`. coop rewrites its block on every start, as the port Lima
 # forwards changes; this one takes coop's user and key, and reaches the
-# port through `vm _connect`, which reads it from coop's alias on each
+# port through `ai _connect`, which reads it from coop's alias on each
 # connection, so it never goes stale.
 alias_write() {
   local name="$1" settings user key
@@ -96,7 +125,7 @@ alias_write() {
 
 # vm START vm-$name
 Host vm-$name
-    ProxyCommand "$DOTFILES/bin/vm" _connect $name
+    ProxyCommand "$DOTFILES/bin/ai" _connect $name
     User $user
     IdentityFile "$key"
     IdentitiesOnly yes
@@ -123,7 +152,7 @@ connect() {
   local endpoint
   endpoint="$(ssh -T -G "coop-$1" | awk '$1 == "hostname" { h = $2 } $1 == "port" { p = $2 } END { print h, p }')"
   case "$endpoint" in
-    "coop-$1 "*) die "coop has no SSH alias for $1 (is it running? vm start $1)" ;;
+    "coop-$1 "*) die "coop has no SSH alias for $1 (is it running? ai start -t $1)" ;;
   esac
   # shellcheck disable=SC2086 # "host port"
   exec nc $endpoint
@@ -132,7 +161,7 @@ connect() {
 push_dotfiles() {
   local host="$1"
   if [ -n "$(git -C "$DOTFILES" status --porcelain --untracked-files=no)" ]; then
-    echo "vm: note, uncommitted dotfiles changes are not pushed" >&2
+    echo "ai: note, uncommitted dotfiles changes are not pushed" >&2
   fi
   git -C "$DOTFILES" push --quiet --force "$host:Code/dotfiles" HEAD:refs/heads/host
 }
@@ -206,9 +235,9 @@ create() {
   check "$name"
 
   echo
-  echo "vm: $name is ready ($profile, $cpus CPUs, $memory MiB, $disk GiB)."
+  echo "ai: $name is ready ($profile, $cpus CPUs, $memory MiB, $disk GiB)."
   echo "  SSH:       ssh vm-$name (also for scp, rsync and git, and as an SSH host in Orca)"
-  echo "  Repos:     clone them in the VM at the same path as on this Mac (vm pull and vm ship rely on it)"
+  echo "  Repos:     ai push from a repo here, or clone it in the VM at the same path as on this Mac"
 }
 
 start() {
@@ -220,14 +249,14 @@ start() {
 update() {
   local host="vm-$1"
   push_dotfiles "$host"
-  # Replay the VM's own commits on this Mac's. Those vm ship already pushed
+  # Replay the VM's own commits on this Mac's. Those ai ship already pushed
   # came back re-signed (same changes, new commits), so the rebase drops them.
   if ! ssh "$host" 'cd ~/Code/dotfiles && { git rebase --quiet host || { git rebase --abort 2>/dev/null; exit 1; }; }'; then
     die "cannot rebase the VM's dotfiles onto this Mac's (see above): ship or drop the VM's own commits first"
   fi
   local ahead
   ahead="$(ssh "$host" 'git -C ~/Code/dotfiles rev-list --count host..HEAD')"
-  [ "$ahead" = 0 ] || echo "vm: the VM's dotfiles have $ahead commit(s) this Mac doesn't (applied too): vm ship them"
+  [ "$ahead" = 0 ] || echo "ai: the VM's dotfiles have $ahead commit(s) this Mac doesn't (applied too): ai ship them"
   ssh "$host" vm-switch
 }
 
@@ -240,14 +269,14 @@ check() {
 }
 
 shell() {
-  local host="vm-$1" dir
-  dir="$(guest_dir "$host")" || exit 1
-  ssh -t "$host" "cd $(printf %q "$dir") && exec \$SHELL -l"
+  local dir
+  dir="$(guest_dir "$HOST")" || exit 1
+  ssh -t "$HOST" "cd $(printf %q "$dir") && exec \$SHELL -l"
 }
 
 code() {
   local dir
-  dir="$(guest_dir "vm-$1")" || exit 1
+  dir="$(guest_dir "$HOST")" || exit 1
   coop editor "$1" --project "$dir"
 }
 
@@ -259,13 +288,12 @@ destroy() {
   rm -rf "${VMS:?}/$1"
 }
 
-# --- Agent work: vm pull / vm ship ------------------------------------------
-# Run from a clone under ~/Code. The same repo sits in the VM at the same path,
-# which is how its side is found without any configured remote.
+# --- Agent work: ai push / ai pull / ai ship --------------------------------
+# Run from a clone under ~/Code. The same repo sits on the target at the same
+# path from home, which is how its side is found without any configured remote.
 
-# repo_init <vm>: go to the top of the current repo and check the VM has it.
-# Sets HOST (the SSH alias) and REL (the repo's path from home).
-repo_init() {
+# repo_top: go to the top of the current repo. Sets REL (its path from home).
+repo_top() {
   local top
   top="$(git rev-parse --show-toplevel)" || exit 1
   case "$top" in
@@ -273,19 +301,23 @@ repo_init() {
     *) die "$top is not under ~/Code" ;;
   esac
   cd "$top"
-  HOST="vm-$1"
-  ssh "$HOST" test -d "$(printf %q "$REL/.git")" ||
-    die "$1 has no repo at ~/$REL: clone it there first (same path as on this Mac)"
 }
 
-# The branch checked out in the VM's repo.
+# repo_init: repo_top, and check the target has the repo.
+repo_init() {
+  repo_top
+  ssh "$HOST" test -d "$(printf %q "$REL/.git")" ||
+    die "$TARGET has no repo at ~/$REL: ai push it there first"
+}
+
+# The branch checked out in the agent's repo.
 vm_branch() {
   ssh "$HOST" git -C "$(printf %q "$REL")" symbolic-ref --quiet --short HEAD ||
     die "no branch checked out in $HOST:~/$REL: name one"
 }
 
-# fetch_vm <branch> <ref>: the VM's branch into a local ref, git objects only,
-# rejecting malformed ones.
+# fetch_vm <branch> <ref>: the agent's branch into a local ref, git objects
+# only, rejecting malformed ones.
 fetch_vm() {
   git -c transfer.fsckObjects=true fetch --quiet --no-tags "$HOST:$REL" "+refs/heads/$1:$2"
 }
@@ -322,19 +354,19 @@ find_base() {
 # not_on_origin <branch> <tip>: the tip doesn't build on origin/<branch>.
 # Either the agent hasn't rebased onto its last ship yet, or the branch moved
 # on GitHub since ("Update branch", a review suggestion). refs/vm-host/<branch>
-# holds what the VM last got as host/<branch>: if origin has moved on from it,
-# hand the VM the new origin/<branch> as host/<branch>, with what the agent's
+# holds what the agent last got as host/<branch>: if origin has moved on from
+# it, hand over the new origin/<branch> as host/<branch>, with what the agent's
 # commits sit on as shipped/<branch>, so the agent's usual rebase picks it up.
 not_on_origin() {
   local branch="$1" tip="$2" sent n
-  local rebase="in the VM, git rebase --onto host/$branch shipped/$branch"
+  local rebase="on $TARGET, git rebase --onto host/$branch shipped/$branch"
   sent="$(git rev-parse --verify --quiet "refs/vm-host/$branch" || true)"
   if [ -n "$sent" ] && git merge-base --is-ancestor "$sent" "$tip" &&
     git merge-base --is-ancestor "$sent" "origin/$branch"; then
     n="$(git rev-list --count "$sent..origin/$branch")"
     git push --quiet --force "$HOST:$REL" "refs/remotes/origin/$branch:refs/remotes/host/$branch" "$sent:refs/shipped/$branch"
     git update-ref "refs/vm-host/$branch" "origin/$branch"
-    die "origin/$branch moved on GitHub ($n new commit(s)), now in the VM as host/$branch: $rebase, then ship again"
+    die "origin/$branch moved on GitHub ($n new commit(s)), now on $TARGET as host/$branch: $rebase, then ship again"
   fi
   die "$branch does not build on origin/$branch: $rebase"
 }
@@ -374,7 +406,7 @@ clean_tree() {
   [ -z "$(git status --porcelain)" ] || die "the working tree has uncommitted changes"
 }
 
-# pull_fetch <branch>: fetch the VM's branch to refs/vm-new/<branch> and work
+# pull_fetch <branch>: fetch the agent's branch to refs/vm-new/<branch> and work
 # out what is new. refs/vm/<branch> keeps the tip last taken (checked out or
 # shipped): pull_take moves it, only once the prompt is accepted, so an
 # aborted pull doesn't count as taken. Sets VM_REF (the fetched tip), BASE
@@ -388,21 +420,21 @@ pull_fetch() {
   git fetch --quiet origin
   if git rev-parse --verify --quiet "$local_ref" >/dev/null; then
     if git merge-base --is-ancestor "$VM_REF" "$local_ref" || [ "$(git rev-parse "$VM_REF")" = "$taken" ]; then
-      echo "vm: nothing new on $branch in the VM"
+      echo "ai: nothing new on $branch on $TARGET"
       exit 0
     fi
     if ! git merge-base --is-ancestor "$local_ref" "$VM_REF"; then
-      # Commits the VM lacks that aren't on origin are this Mac's own: the
+      # Commits the agent lacks that aren't on origin are this Mac's own: the
       # agent rebases onto them, rather than this Mac rewriting anything.
       [ -z "$(git rev-list -n 1 "$local_ref" --not "$VM_REF" --remotes=origin)" ] ||
-        die "the local $branch has commits the VM's doesn't: git push $HOST:$REL $branch:refs/remotes/host/$branch, then ask the agent to rebase onto host/$branch"
-      die "the local $branch and the VM's have diverged: in the VM, git rebase --onto host/$branch shipped/$branch"
+        die "the local $branch has commits $TARGET's doesn't: ai push, then ask the agent to rebase onto host/$branch"
+      die "the local $branch and $TARGET's have diverged: on $TARGET, git rebase --onto host/$branch shipped/$branch"
     fi
     FROM="$local_ref"
   fi
   find_base "$branch" "$VM_REF"
   FROM="${FROM:-$BASE}"
-  [ "$(git rev-list --count "$FROM..$VM_REF")" -gt 0 ] || { echo "vm: nothing new on $branch in the VM"; exit 0; }
+  [ "$(git rev-list --count "$FROM..$VM_REF")" -gt 0 ] || { echo "ai: nothing new on $branch on $TARGET"; exit 0; }
 }
 
 # pull_take <branch>: check out the tip pull_fetch fetched, recorded as taken.
@@ -413,15 +445,38 @@ pull_take() {
   git switch --quiet -C "$1" "$VM_REF"
 }
 
-# vm pull [branch]: bring the VM's branch (default: the one checked out
+# ai push [branch]: hand this Mac's branch (default: the one checked out) to
+# the agent, as host/<branch>. The first time, the repo is created on the
+# target at the same path, with the branch checked out; afterwards the agent
+# rebases onto host/<branch>, as after ai ship.
+push() {
+  repo_top
+  local branch="${1:-}" dir
+  [ -n "$branch" ] || branch="$(git symbolic-ref --quiet --short HEAD)" || die "no branch checked out here: name one"
+  git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null || die "no local branch $branch"
+  dir="$(printf %q "$REL")"
+  if ssh "$HOST" test -d "$dir/.git"; then
+    git push --quiet --force "$HOST:$REL" "refs/heads/$branch:refs/remotes/host/$branch"
+    git update-ref "refs/vm-host/$branch" "$branch"
+    echo "ai: $branch is on $TARGET as host/$branch. There, before going on: git rebase host/$branch"
+  else
+    ssh "$HOST" "git init --quiet $dir"
+    git push --quiet "$HOST:$REL" "refs/heads/$branch:refs/remotes/host/$branch"
+    ssh "$HOST" "git -C $dir checkout --quiet -b $(printf %q "$branch") host/$(printf %q "$branch")"
+    git update-ref "refs/vm-host/$branch" "$branch"
+    echo "ai: ~/$REL is now on $TARGET, on $branch"
+  fi
+}
+
+# ai pull [branch]: bring the agent's branch (default: the one checked out
 # there) to a local branch of the same name, to review and tweak it.
 pull() {
-  repo_init "$1"
-  local branch="${2:-}"
+  repo_init
+  local branch="${1:-}"
   [ -n "$branch" ] || branch="$(vm_branch)"
   git check-ref-format --branch "$branch" >/dev/null || die "bad branch name: $branch"
   clean_tree
-  echo "vm: $branch from $HOST:~/$REL"
+  echo "ai: $branch from $HOST:~/$REL"
   pull_fetch "$branch"
   summary "$FROM" "$VM_REF"
   echo
@@ -429,11 +484,11 @@ pull() {
   ask "Check out $(git rev-list --count "$FROM..$VM_REF") commit(s) on $branch?"
   pull_take "$branch"
   echo
-  echo "vm: on $branch. Review: git diff $(git rev-parse --short "$BASE")"
-  echo "    Then vm ship (uncommitted changes are amended into the last commit)."
+  echo "ai: on $branch. Review: git diff $(git rev-parse --short "$BASE")"
+  echo "    Then ai ship (uncommitted changes are amended into the last commit)."
 }
 
-# pulled_unshipped <branch>: the branch came from vm pull and still has
+# pulled_unshipped <branch>: the branch came from ai pull and still has
 # something to ship (uncommitted changes, or commits origin doesn't have).
 pulled_unshipped() {
   git rev-parse --verify --quiet "refs/vm/$1" >/dev/null || return 1
@@ -442,23 +497,23 @@ pulled_unshipped() {
   [ "$(git rev-list --count "origin/$1..HEAD")" -gt 0 ]
 }
 
-# vm ship [branch]: sign and push the VM's branch. Two cases:
-# - the branch is checked out here with pulled work left to ship (vm pull,
+# ai ship [branch]: sign and push the agent's branch. Two cases:
+# - the branch is checked out here with pulled work left to ship (ai pull,
 #   maybe tweaks): ship that, amending uncommitted changes into its last
 #   commit; refuse if the agent committed since, so nothing is lost.
 # - otherwise (another branch checked out, or this one with nothing left to
 #   ship, e.g. main in the dotfiles): pull it first, behind the same prompt.
 # Default branch: the one checked out here in the first case, else the one
-# checked out in the VM (so after a ship, the agent's next branch).
+# checked out on the target (so after a ship, the agent's next branch).
 ship() {
-  repo_init "$1"
-  local branch="${2:-}" current one_step="" dirty="" count
+  repo_init
+  local branch="${1:-}" current one_step="" dirty="" count
   current="$(git symbolic-ref --quiet --short HEAD || true)"
   if [ -z "$branch" ]; then
     if [ -n "$current" ] && pulled_unshipped "$current"; then branch="$current"; else branch="$(vm_branch)"; fi
   fi
   git check-ref-format --branch "$branch" >/dev/null || die "bad branch name: $branch"
-  echo "vm: $branch from $HOST:~/$REL"
+  echo "ai: $branch from $HOST:~/$REL"
 
   if [ "$current" != "$branch" ] || ! pulled_unshipped "$branch"; then
     one_step=1
@@ -476,8 +531,8 @@ ship() {
     fresh="$(git rev-parse "$check")"
     git update-ref -d "$check"
     if [ "$fresh" != "$(git rev-parse "$VM_REF")" ] && ! git merge-base --is-ancestor "$fresh" HEAD; then
-      [ -z "$(git status --porcelain)" ] || die "the VM's $branch has new commits since vm pull: git stash, vm pull, git stash pop, then vm ship"
-      die "the VM's $branch has new commits since vm pull: vm pull, then vm ship"
+      [ -z "$(git status --porcelain)" ] || die "$TARGET's $branch has new commits since ai pull: git stash, ai pull, git stash pop, then ai ship"
+      die "$TARGET's $branch has new commits since ai pull: ai pull, then ai ship"
     fi
     git update-ref "$VM_REF" "$fresh"
     git fetch --quiet origin
@@ -486,7 +541,7 @@ ship() {
     dirty="$(git status --porcelain)"
     if [ "$count" -eq 0 ]; then
       [ -z "$dirty" ] || die "the last commit is already on origin/$branch: commit your changes instead"
-      echo "vm: nothing new on $branch"
+      echo "ai: nothing new on $branch"
       exit 0
     fi
     summary "$BASE" HEAD
@@ -523,15 +578,19 @@ ship() {
   else
     echo "Pushed to origin/$branch (its open PR, if any, is updated)."
   fi
-  echo "In the VM, before going on with $branch: git rebase --onto host/$branch shipped/$branch"
+  echo "On $TARGET, before going on with $branch: git rebase --onto host/$branch shipped/$branch"
 }
 
 list() {
-  local n running
-  running="$(coop list --json | jq -r '.[] | select(.state == "running") | .name')"
+  local n running="" default=""
+  [ -z "$(names)" ] || running="$(coop list --json | jq -r '.[] | select(.state == "running") | .name')"
+  [ ! -f "$TARGETS" ] || default="$(awk '$1 == "default" { print $2; exit }' "$TARGETS")"
   for n in $(names); do
-    printf '%-16s %-10s %s\n' "$n" "$(cat "$VMS/$n/profile")" \
-      "$(grep -qx "$n" <<<"$running" && echo running || echo stopped)"
+    printf '%-16s %-10s %-8s %s\n' "$n" "vm:$(cat "$VMS/$n/profile")" \
+      "$(grep -qx "$n" <<<"$running" && echo running || echo stopped)" "$([ "$n" = "$default" ] && echo default)"
+  done
+  for n in $(ssh_targets); do
+    printf '%-16s %-10s %-8s %s\n' "$n" "ssh" "$(ssh_alias "$n")" "$([ "$n" = "$default" ] && echo default)"
   done
   if [ -d "$HOME/.agent-vm" ] && [ -n "$(ls -A "$HOME/.agent-vm")" ]; then
     echo "Made by the old agent-vm (remove with: coop destroy <name> && rm -rf ~/.agent-vm/<name>):"
@@ -543,33 +602,41 @@ list() {
 cmd="$1"
 shift
 case "$cmd" in
-  create) create "$@" ;;
-  list) [ $# -eq 0 ] || usage; list ;;
-  _connect) [ $# -eq 1 ] || usage; connect "$1" ;;
-  pull | ship)
-    branch="" vm=""
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --vm) [ $# -ge 2 ] || usage; vm="$2"; shift 2 ;;
-        -*) usage ;;
-        *) [ -z "$branch" ] || usage; branch="$1"; shift ;;
-      esac
-    done
-    name="$(resolve "$vm")"
-    "$cmd" "$name" "$branch"
-    ;;
-  update | start | stop | check | ssh | code | destroy)
-    [ $# -le 1 ] || usage
-    name="$(resolve "${1:-}")"
+  create) create "$@"; exit ;;
+  list) [ $# -eq 0 ] || usage; list; exit ;;
+  _connect) [ $# -eq 1 ] || usage; connect "$1"; exit ;;
+esac
+
+# Every other command: an optional -t <target>, and for push, pull and ship an
+# optional branch.
+target="" arg=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -t | --target) [ $# -ge 2 ] || usage; target="$2"; shift 2 ;;
+    -*) usage ;;
+    *) [ -z "$arg" ] || usage; arg="$1"; shift ;;
+  esac
+done
+case "$cmd" in
+  push | pull | ship) ;;
+  ssh | update | start | stop | check | code) [ -z "$arg" ] || usage ;;
+  # The one irreversible command never acts on a default.
+  destroy) [ -z "$arg" ] && [ -n "$target" ] || usage ;;
+  *) usage ;;
+esac
+resolve "$target"
+case "$cmd" in
+  push | pull | ship) "$cmd" "$arg" ;;
+  ssh) shell ;;
+  *)
+    vm_only "$cmd"
     case "$cmd" in
-      update) update "$name" ;;
-      start) start "$name" ;;
-      stop) coop stop "$name" ;;
-      check) check "$name" ;;
-      ssh) shell "$name" ;;
-      code) code "$name" ;;
-      destroy) destroy "$name" ;;
+      update) update "$TARGET" ;;
+      start) start "$TARGET" ;;
+      stop) coop stop "$TARGET" ;;
+      check) check "$TARGET" ;;
+      code) code "$TARGET" ;;
+      destroy) destroy "$TARGET" ;;
     esac
     ;;
-  *) usage ;;
 esac

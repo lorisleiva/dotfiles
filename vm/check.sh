@@ -1,4 +1,4 @@
-# Checks every VM runs for `vm check`; the profile's check.sh is appended.
+# Checks every VM runs for `ai check`; the profile's check.sh is appended.
 row() { printf '  %-24s %s\n' "$1" "$2"; }
 gen="$(home-manager generations 2>/dev/null | head -1 | cut -d' ' -f1,2)"
 row "home manager" "${gen:-MISSING (bad)}"

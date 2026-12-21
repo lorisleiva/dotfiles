@@ -77,7 +77,7 @@
           ];
         };
 
-      # A VM made by `vm create --profile <profile>` (bin/vm): Ubuntu under
+      # A VM made by `ai create --profile <profile>` (bin/ai): Ubuntu under
       # coop, user `ubuntu`, Home Manager on its own (no nix-darwin).
       mkVm =
         profile:
