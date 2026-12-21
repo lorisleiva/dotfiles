@@ -24,8 +24,11 @@
 # Orca serves the agents to the other machines once the agents account is
 # logged in to the desktop: after a restart, unlock FileVault over SSH, then
 # log in as that account over Screen Sharing (which also unlocks the
-# Keychain holding Claude's sign-in). Pair a client once, as the agents
-# account: `orca pair --address <this machine's Tailscale address>`.
+# Keychain holding Claude's sign-in). Once, as the agents account, turn off
+# Orca's agent status hooks, which it otherwise writes into agent configs
+# linked from the dotfiles clone (a setting in Orca's own database, so not
+# declared here): `orca agent hooks off`. Then pair a client once:
+# `orca pair --address <this machine's Tailscale address>`.
 #
 # TODO: outbound domain allowlist, Xcode.
 {
