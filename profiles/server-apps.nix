@@ -150,12 +150,18 @@ in
   # /var/log/mysql/mysqld.err`, then `mysql -u root -p` and
   # `ALTER USER root@localhost IDENTIFIED BY '…';` (keep it in the password
   # manager).
+  # The socket goes where MySQL's own macOS builds put it: Nix's default,
+  # /run/mysqld, is a Linux path this account can't create.
   environment.etc."my.cnf".text = ''
     [mysqld]
     datadir = ${mysqlData}
+    socket = /tmp/mysql.sock
     log-error = ${mysqlLogs}/mysqld.err
     bind-address = 127.0.0.1
     mysqlx = OFF
+
+    [client]
+    socket = /tmp/mysql.sock
   '';
 
   # Before the services start, so they find their directories.
