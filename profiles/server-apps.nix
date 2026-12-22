@@ -176,33 +176,32 @@ in
     chmod 700 ${appsLogs}
   '';
 
-  launchd.daemons.mysql.serviceConfig = {
-    Label = "local.mysql";
-    ProgramArguments = [
-      "/bin/sh"
-      "-c"
-      ''
-        [ -e ${mysqlData}/mysql.ibd ] || ${mysql}/bin/mysqld --initialize || exit 1
-        exec ${mysql}/bin/mysqld
-      ''
-    ];
-    UserName = "_mysql";
-    GroupName = "_mysql";
-    RunAtLoad = true;
-    KeepAlive = true;
+  # Both through nix-darwin's `script`/`command`, which wait for the Nix
+  # store: at boot, launchd starts them before its volume is mounted.
+  launchd.daemons.mysql = {
+    script = ''
+      [ -e ${mysqlData}/mysql.ibd ] || ${mysql}/bin/mysqld --initialize || exit 1
+      exec ${mysql}/bin/mysqld
+    '';
+    serviceConfig = {
+      Label = "local.mysql";
+      UserName = "_mysql";
+      GroupName = "_mysql";
+      RunAtLoad = true;
+      KeepAlive = true;
+    };
   };
 
-  launchd.daemons.apps.serviceConfig = {
-    Label = "local.apps";
-    ProgramArguments = [
-      "${apps}/bin/apps"
-      "run"
-    ];
-    RunAtLoad = true;
-    KeepAlive = true;
-    # As long as the apps may take to stop (stopwaitsecs above).
-    ExitTimeOut = 1800;
-    StandardOutPath = "${appsLogs}/launcher.log";
-    StandardErrorPath = "${appsLogs}/launcher.log";
+  launchd.daemons.apps = {
+    command = "${apps}/bin/apps run";
+    serviceConfig = {
+      Label = "local.apps";
+      RunAtLoad = true;
+      KeepAlive = true;
+      # As long as the apps may take to stop (stopwaitsecs above).
+      ExitTimeOut = 1800;
+      StandardOutPath = "${appsLogs}/launcher.log";
+      StandardErrorPath = "${appsLogs}/launcher.log";
+    };
   };
 }
