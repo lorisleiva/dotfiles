@@ -1,6 +1,6 @@
 # An always-on server: reachable over Tailscale from boot, SSH with keys only,
 # never sleeps.
-{ pkgs-unstable, ... }:
+{ pkgs-unstable, user, ... }:
 
 {
   # Tailscale as the open-source system daemon (`tailscaled`), not the app: it
@@ -57,6 +57,12 @@
   power.sleep.computer = "never";
   system.activationScripts.postActivation.text = ''
     pmset -a disablesleep 1
+    # Back on by itself after a power cut (with FileVault, at the unlock).
+    pmset -a autorestart 1
+
+    # The admin's home is private: macOS lets the `staff` group, which every
+    # account is in (the agents' or the apps' too), read into each home.
+    chmod 700 /Users/${user}
   '';
   time.timeZone = "Europe/London";
 }

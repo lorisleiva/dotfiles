@@ -61,12 +61,6 @@
 
   home-manager.users.${user}.home.sessionVariables.EDITOR = "nvim";
 
-  # The admin's home is private: macOS lets the `staff` group, which every
-  # account is in (the agents' too), read into each home.
-  system.activationScripts.postActivation.text = ''
-    chmod 700 /Users/${user}
-  '';
-
   home-manager.users.${agentUser} = {
     imports = [ ../modules/home/agents.nix ];
     # Homebrew's Claude Code (above). It signs in with the personal account

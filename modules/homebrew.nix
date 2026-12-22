@@ -6,6 +6,10 @@
   nix-homebrew = {
     enable = true;
     inherit user;
+    # A Mac whose Homebrew was installed by hand is taken over: its own copy
+    # of Homebrew goes, its packages stay until the cleanup below removes
+    # what the profile doesn't declare (their data in var/ stays).
+    autoMigrate = true;
   };
 
   homebrew = {
