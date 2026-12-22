@@ -1,6 +1,6 @@
 # An always-on server: reachable over Tailscale from boot, SSH with keys only,
 # never sleeps.
-{ ... }:
+{ pkgs-unstable, ... }:
 
 {
   # Tailscale as the open-source system daemon (`tailscaled`), not the app: it
@@ -9,6 +9,9 @@
   # app only connects once a user is logged in, and with FileVault on there is
   # no automatic login). Join once with `sudo tailscale up --auth-key=…`.
   services.tailscale.enable = true;
+  # From nixpkgs-unstable, like the command-line tools: the release channel
+  # lags behind Tailscale's own (often security) updates.
+  services.tailscale.package = pkgs-unstable.tailscale;
 
   # Remote Login on, keys only: add each account's keys to its
   # ~/.ssh/authorized_keys before the first rebuild. Unlocking FileVault over
