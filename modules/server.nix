@@ -12,6 +12,10 @@
   # From nixpkgs-unstable, like the command-line tools: the release channel
   # lags behind Tailscale's own (often security) updates.
   services.tailscale.package = pkgs-unstable.tailscale;
+  # tailscaled writes its own /etc/resolver files, ts.net's included, and
+  # recent versions refuse to write through the link nix-darwin puts in its
+  # place (`tailscale status` then reports DNS as failed): leave it to them.
+  environment.etc."resolver/ts.net".enable = false;
 
   # Remote Login on, keys only: add each account's keys to its
   # ~/.ssh/authorized_keys before the first rebuild. Unlocking FileVault over
